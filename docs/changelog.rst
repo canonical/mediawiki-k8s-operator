@@ -12,6 +12,21 @@ The format is based on `Keep a Changelog <https://keepachangelog.com/en/1.1.0/>`
 
 Each revision is versioned by the date of the revision.
 
+2026-12-09
+----------
+
+- Replace the ``MediaWiki Operator Overview`` Grafana dashboard with
+  ``MediaWiki / Overview``, ``MediaWiki / Web`` and ``MediaWiki / Application``
+  dashboards. They add panels for the MediaWiki container's PHP-FPM pool, native
+  MediaWiki metrics, the job queue, ClamAV, git-sync and traces, and exclude
+  requests to localhost, such as Pebble health checks and the charm's own API
+  calls, from request panels. Trace IDs open in an in-dashboard trace view instead of
+  Grafana Explore in order to support viewer only access. Links to the previous
+  dashboard no longer resolve.
+- Show ``No data`` instead of ``0`` on the Shellbox dashboard's ``Units down``
+  and ``Pool limit hits`` panels when their metrics are missing, so missing
+  telemetry is no longer reported as healthy.
+
 2026-11-25
 ----------
 
