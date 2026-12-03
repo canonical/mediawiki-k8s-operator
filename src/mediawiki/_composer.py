@@ -138,14 +138,17 @@ class _ComposerMixin(_MediaWikiBase):
                 group=constants.DAEMON_GROUP,
             )
 
-        result = self._run_cli(
-            [str(self._composer_path), subcommand, "--no-dev", "--optimize-autoloader"],
-            user=constants.WEBROOT_OWNER_USER,
-            group=constants.DAEMON_GROUP,
-            working_dir=str(self._mediawiki_path),
-            environment=environment,
-            timeout=constants.LONG_TIMEOUT * 2,
-        )
+        with self._charm.maintenance_status(
+            f"{'Updating' if update_dependencies else 'Installing'} Composer dependencies"
+        ):
+            result = self._run_cli(
+                [str(self._composer_path), subcommand, "--no-dev", "--optimize-autoloader"],
+                user=constants.WEBROOT_OWNER_USER,
+                group=constants.DAEMON_GROUP,
+                working_dir=str(self._mediawiki_path),
+                environment=environment,
+                timeout=constants.LONG_TIMEOUT * 2,
+            )
 
         if result.return_code != 0:
             self._handle_composer_failure(composer_json, update_dependencies=update_dependencies)
