@@ -1,0 +1,16 @@
+version_schema: 2
+
+changes:
+  - title: Deferred events when the database could not be reached
+    author: hk21702
+    type: bugfix
+    description: >-
+      Fixed units getting stuck in a waiting state when the database could not
+      be reached during reconciliation. The charm now defers the event and
+      retries it once the database is reachable again, instead of waiting for
+      another event to trigger reconciliation.
+    urls:
+      pr:
+        - "https://github.com/canonical/mediawiki-k8s-operator/pull/388"
+    visibility: public
+    highlight: false

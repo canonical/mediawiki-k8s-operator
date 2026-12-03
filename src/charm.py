@@ -201,6 +201,7 @@ class Charm(StatefulCharmBase):
             self.on.shellbox_pebble_ready,
             self._database.on.database_created,
             self._database.on.endpoints_changed,
+            self.on[self._DATABASE_RELATION_NAME].relation_changed,
             self.on[self._DATABASE_RELATION_NAME].relation_broken,
             self.on[self._OAUTH_RELATION_NAME].relation_created,
             self.on[self._OAUTH_RELATION_NAME].relation_changed,
@@ -397,6 +398,8 @@ class Charm(StatefulCharmBase):
         except MediaWikiStatusException as e:
             logger.info("Reconciliation process terminated early, status exception raised: %s", e)
             self.unit.status = e.status
+            if e.defer and not isinstance(_event, ActionEvent):
+                _event.defer()
             return
         except CharmConfigInvalidError as e:
             logger.info(

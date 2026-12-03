@@ -12,5 +12,6 @@ jobs:
       pull-requests: write
     with:
       self-hosted-runner: false
+      runs-on-base: ubuntu-26.04
       python-version: "3.12"
       with-uv: true

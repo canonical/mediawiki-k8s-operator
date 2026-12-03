@@ -2,15 +2,18 @@
 # See LICENSE file for licensing details.
 
 from collections import defaultdict
+from types import SimpleNamespace
 
 import mysql
 import mysql.connector
 import pytest
+from mysql.connector import errorcode
 from mysql.connector.abstracts import MySQLConnectionAbstract
-from ops import CharmBase, testing
+from ops import CharmBase, WaitingStatus, testing
 from pytest_mock import MockerFixture, MockType
 
 from exceptions import MediaWikiBlockedStatusException, MediaWikiWaitingStatusException
+from mediawiki._database import _DatabaseMixin
 from relations import database
 
 
@@ -173,21 +176,173 @@ class TestGetDatabaseConnection:
                 assert isinstance(connection, MySQLConnectionAbstract)
 
     @pytest.mark.usefixtures("mock_fetch_relation_data_filled")
-    def test_connector_error(
+    @pytest.mark.parametrize(
+        "errno",
+        sorted(database.Database._UNREACHABLE_ERRNOS),
+    )
+    def test_connect_error_defers(
+        self,
+        ctx: testing.Context,
+        active_state: testing.State,
+        mock_mysql: MockType,
+        errno: int,
+    ):
+        """Every "cannot reach the server" error becomes a deferring waiting status."""
+        mock_mysql.side_effect = mysql.connector.Error("Database unreachable", errno=errno)
+        with (
+            ctx(ctx.on.update_status(), active_state) as mgr,
+            pytest.raises(MediaWikiWaitingStatusException, match="cannot be reached") as exc_info,
+            mgr.charm.database.get_database_connection(),
+        ):
+            pass
+
+        assert exc_info.value.defer is True
+        assert isinstance(exc_info.value.status, WaitingStatus)
+
+    @pytest.mark.usefixtures("mock_fetch_relation_data_filled")
+    def test_connection_lost_during_operation_defers(
         self,
         ctx: testing.Context,
         active_state: testing.State,
         mock_mysql: MockType,
     ):
-        """Test that get_database_connection will pass on MySQL errors."""
-        mock_mysql.side_effect = mysql.connector.Error("Connection failed", errno=-1)
+        """Losing the connection part-way through an operation is still a connection issue."""
+        cursor = mock_mysql.return_value.cursor.return_value
+        cursor.execute.side_effect = mysql.connector.Error(
+            "Connection lost", errno=errorcode.CR_SERVER_LOST
+        )
         with (
             ctx(ctx.on.update_status(), active_state) as mgr,
-            pytest.raises(mysql.connector.Error, match="Connection failed"),
+            pytest.raises(MediaWikiWaitingStatusException, match="cannot be reached") as exc_info,
+            mgr.charm.database.get_database_connection() as connection,
         ):
-            cnx = mgr.charm.database.get_database_connection()
-            with cnx:
-                pass
+            connection.cursor().execute("SELECT 1")
+
+        assert exc_info.value.defer is True
+        mock_mysql.return_value.close.assert_called_once_with()
+
+    @pytest.fixture
+    def interface_error(self) -> type[Exception]:
+        """The C extension's error class, outside the ``mysql.connector.Error`` family."""
+        return pytest.importorskip("_mysql_connector").MySQLInterfaceError
+
+    @staticmethod
+    def _server_gone(interface_error: type[Exception]) -> Exception:
+        error = interface_error("MySQL server has gone away")
+        error.errno = errorcode.CR_SERVER_GONE_ERROR  # type: ignore[attr-defined]
+        return error
+
+    @pytest.mark.usefixtures("mock_fetch_relation_data_filled", "fake_db_clock")
+    def test_lost_connection_mid_operation_keeps_original_error(
+        self,
+        ctx: testing.Context,
+        active_state: testing.State,
+        mock_mysql: MockType,
+    ):
+        """No cleanup on the lost connection may replace the error that lost it."""
+        connection = mock_mysql.return_value
+        connection.cursor.return_value.execute.side_effect = mysql.connector.Error(
+            "Lost connection to MySQL server during query", errno=errorcode.CR_SERVER_LOST
+        )
+
+        with (
+            ctx(ctx.on.update_status(), active_state) as mgr,
+            pytest.raises(MediaWikiWaitingStatusException, match="cannot be reached") as exc_info,
+        ):
+            _DatabaseMixin._set_database_initialized(  # type: ignore[arg-type]
+                SimpleNamespace(_database=mgr.charm.database)
+            )
+
+        assert exc_info.value.defer is True
+        assert getattr(exc_info.value.__cause__, "errno", None) == errorcode.CR_SERVER_LOST
+        connection.rollback.assert_not_called()
+
+    @pytest.mark.usefixtures("mock_fetch_relation_data_filled", "fake_db_clock")
+    def test_lost_connection_on_commit_defers(
+        self,
+        ctx: testing.Context,
+        active_state: testing.State,
+        mock_mysql: MockType,
+        interface_error: type[Exception],
+    ):
+        """A C extension error from commit() is classified by its error number."""
+        connection = mock_mysql.return_value
+        connection.commit.side_effect = self._server_gone(interface_error)
+
+        with (
+            ctx(ctx.on.update_status(), active_state) as mgr,
+            pytest.raises(MediaWikiWaitingStatusException, match="cannot be reached") as exc_info,
+        ):
+            _DatabaseMixin._set_database_initialized(  # type: ignore[arg-type]
+                SimpleNamespace(_database=mgr.charm.database)
+            )
+
+        assert exc_info.value.defer is True
+
+    @pytest.mark.usefixtures("mock_fetch_relation_data_filled")
+    def test_failed_close_keeps_deferring_status(
+        self,
+        ctx: testing.Context,
+        active_state: testing.State,
+        mock_mysql: MockType,
+    ):
+        """A failing close() must not replace the deferring status raised for a lost connection."""
+        connection = mock_mysql.return_value
+        connection.cursor.return_value.execute.side_effect = mysql.connector.Error(
+            "Connection lost", errno=errorcode.CR_SERVER_LOST
+        )
+        # close() translates the C extension's errors into mysql.connector.Error.
+        connection.close.side_effect = mysql.connector.Error(
+            "MySQL server has gone away", errno=errorcode.CR_SERVER_GONE_ERROR
+        )
+
+        with (
+            ctx(ctx.on.update_status(), active_state) as mgr,
+            pytest.raises(MediaWikiWaitingStatusException, match="cannot be reached") as exc_info,
+            mgr.charm.database.get_database_connection() as cnx,
+        ):
+            cnx.cursor().execute("SELECT 1")
+
+        assert exc_info.value.defer is True
+        connection.close.assert_called_once_with()
+
+    @pytest.mark.usefixtures("mock_fetch_relation_data_filled")
+    def test_unexpected_close_error_is_raised(
+        self,
+        ctx: testing.Context,
+        active_state: testing.State,
+        mock_mysql: MockType,
+    ):
+        """Only connection failures from close() are tolerated; bugs still surface."""
+        mock_mysql.return_value.close.side_effect = TypeError("unexpected")
+
+        with (
+            ctx(ctx.on.update_status(), active_state) as mgr,
+            pytest.raises(TypeError, match="unexpected"),
+            mgr.charm.database.get_database_connection(),
+        ):
+            pass
+
+    @pytest.mark.usefixtures("mock_fetch_relation_data_filled")
+    def test_non_connection_error_is_not_deferred(
+        self,
+        ctx: testing.Context,
+        active_state: testing.State,
+        mock_mysql: MockType,
+    ):
+        """An error returned by a reachable server passes through untranslated."""
+        cursor = mock_mysql.return_value.cursor.return_value
+        cursor.execute.side_effect = mysql.connector.Error(
+            "Lock wait timeout exceeded", errno=errorcode.ER_LOCK_WAIT_TIMEOUT
+        )
+        with (
+            ctx(ctx.on.update_status(), active_state) as mgr,
+            pytest.raises(mysql.connector.Error, match="Lock wait timeout"),
+            mgr.charm.database.get_database_connection() as connection,
+        ):
+            connection.cursor().execute("SELECT 1")
+
+        mock_mysql.return_value.close.assert_called_once_with()
 
     def test_relation_data_not_ready(
         self,
@@ -301,12 +456,13 @@ class TestSetReadOnly:
         active_state: testing.State,
         mock_mysql: MockType,
     ) -> None:
-        """An unavailable database is not retried and no SQL executes."""
+        """An unreachable database is not retried, no SQL executes, and the error asks to defer."""
         mock_mysql.side_effect = mysql.connector.Error("Connection failed", errno=2003)
         with (
             ctx(ctx.on.update_status(), active_state) as mgr,
-            pytest.raises(MediaWikiBlockedStatusException, match="Connection failed"),
+            pytest.raises(MediaWikiWaitingStatusException, match="cannot be reached") as exc_info,
         ):
             mgr.charm.database.set_read_only(True)
+        assert exc_info.value.defer is True
         assert mock_mysql.call_count == 1
         mock_mysql.return_value.cursor.assert_not_called()

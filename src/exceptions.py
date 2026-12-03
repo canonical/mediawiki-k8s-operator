@@ -19,11 +19,12 @@ class MediaWikiStatusException(Exception):  # noqa: N818
 
     _status_class = ops.model.StatusBase
 
-    def __init__(self, message: str):
+    def __init__(self, message: str, defer: bool = False):
         """Initialize the instance.
 
         Args:
             message: A message explaining the reason for given exception.
+            defer: Whether to defer the event.
 
         Raises:
             TypeError: if same base class is used to instantiate base class.
@@ -34,6 +35,7 @@ class MediaWikiStatusException(Exception):  # noqa: N818
             raise TypeError("Instantiating a base class: MediaWikiStatusException")
         super().__init__(message)
         self.status = self._status_class(message)
+        self.defer = defer
 
 
 class MediaWikiBlockedStatusException(MediaWikiStatusException):

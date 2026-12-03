@@ -15,6 +15,7 @@ from charm import Charm
 from exceptions import (
     MediaWikiBlockedStatusException,
     MediaWikiInstallError,
+    MediaWikiStatusException,
     MediaWikiWaitingStatusException,
 )
 from mediawiki import MediaWiki as WorkloadMediaWiki
@@ -2546,6 +2547,35 @@ class TestComposerLockPeerSync:
 
         assert isinstance(state_out.unit_status, ops.WaitingStatus)
         assert "composer lock" in state_out.unit_status.message.lower()
+
+    @pytest.mark.parametrize(
+        ("error", "deferred"),
+        [
+            (MediaWikiWaitingStatusException("MySQL database operation failed", defer=True), True),
+            (
+                MediaWikiWaitingStatusException("Waiting for leader to publish composer lock"),
+                False,
+            ),
+            (MediaWikiBlockedStatusException("Database relation is not ready"), False),
+        ],
+    )
+    def test_reconciliation_defers_only_when_requested(
+        self,
+        ctx: testing.Context,
+        active_state: testing.State,
+        mock_mediawiki: MockType,
+        error: MediaWikiStatusException,
+        deferred: bool,
+    ) -> None:
+        """The event is deferred only when the status exception asks for it."""
+        mock_mediawiki.reconciliation.side_effect = error
+
+        state_out = ctx.run(ctx.on.config_changed(), active_state)
+
+        assert state_out.unit_status == error.status
+        assert [event.name for event in state_out.deferred] == (
+            ["config_changed"] if deferred else []
+        )
 
     def test_non_leader_passes_lock_to_mediawiki_when_available(
         self,
