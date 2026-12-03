@@ -59,14 +59,15 @@ class _CacheMixin(_MediaWikiBase):
             composer_ran,
             force,
         )
-        result = self._run_maintenance_script(
-            [
-                "rebuildLocalisationCache",
-                "--threads",
-                str(self._charm.load_charm_config().maintenance_script_threads),
-                *(["--force"] if force else []),
-            ]
-        )
+        with self._charm.maintenance_status("Rebuilding localisation cache"):
+            result = self._run_maintenance_script(
+                [
+                    "rebuildLocalisationCache",
+                    "--threads",
+                    str(self._charm.load_charm_config().maintenance_script_threads),
+                    *(["--force"] if force else []),
+                ]
+            )
         result.raise_for_status("Localisation cache rebuild", MediaWikiBlockedStatusException)
         logger.debug("Localisation cache rebuild output:\n%s", result.stdout)
 
