@@ -506,14 +506,14 @@ wheels = [
 
 [[package]]
 name = "charmlibs-pathops"
-version = "1.4.1"
+version = "1.4.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "ops" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/22/2a/93d0c5dc9a4055ba74233e4574e9b27fa609b07f5926579b4f9c8bc1d642/charmlibs_pathops-1.4.1.tar.gz", hash = "sha256:443fa7f6a9b818c0030a674e7fe8622ea2a4d253c3820b4e414bfa84dd221f12", size = 23018, upload-time = "2026-11-10T07:15:42.309Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f0/18/6f2b05f9146a1d6f9fd2ae616a0adde69e7473d615827461d20fbe134c22/charmlibs_pathops-1.4.2.tar.gz", hash = "sha256:fa08b8eb08fad2697bd2017bf7f40ce70a9534d5a678e865238f5acae7cb02e2", size = 23935, upload-time = "2026-11-30T22:16:52.191Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b1/6c/91f89642f07d6865651ec8528206a86d0b105b2bb3fca61d83b752231f3a/charmlibs_pathops-1.4.1-py3-none-any.whl", hash = "sha256:ceb960fbc1ac58b337cb7fcb561d6a56a1952d4f6c7a009cc6f754aaaa6964d5", size = 28072, upload-time = "2026-11-10T07:15:41.164Z" },
+    { url = "https://files.pythonhosted.org/packages/ba/dd/894506c570632ebd11955d72a1fb59ffa190b440df3a7e076f2b4d249b3b/charmlibs_pathops-1.4.2-py3-none-any.whl", hash = "sha256:482a707c61ab8940b68596df97cf1f521d648c9ca945aa2c74f23b35a455ec2e", size = 28723, upload-time = "2026-11-30T22:16:50.95Z" },
 ]
 
 [[package]]
@@ -1292,7 +1292,7 @@ requires-dist = [
     { name = "charmlibs-interfaces-oauth", specifier = ">=1.2.0" },
     { name = "charmlibs-interfaces-tls-certificates", specifier = ">=1.10.1" },
     { name = "charmlibs-interfaces-tracing", specifier = ">=1.0.0" },
-    { name = "charmlibs-pathops", specifier = "==1.4.1" },
+    { name = "charmlibs-pathops", specifier = "==1.4.2" },
     { name = "cosl", specifier = ">=1.9.1" },
     { name = "dpcharmlibs-interfaces", specifier = "==1.2.2" },
     { name = "email-validator", specifier = ">=2.0" },
