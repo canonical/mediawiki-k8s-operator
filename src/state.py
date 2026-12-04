@@ -3,6 +3,7 @@
 
 """MediaWiki charm state."""
 
+import contextlib
 import csv
 import dataclasses
 import hashlib
@@ -13,7 +14,7 @@ import logging
 import os
 import re
 import typing
-from typing import Any, Literal, Optional, TypeVar, overload
+from typing import Any, Generator, Literal, Optional, TypeVar, overload
 from urllib.parse import urlparse
 
 import ops
@@ -268,18 +269,51 @@ class State:
 
 _T = TypeVar("_T")
 
+# Generic status shown while reconciliation runs fast steps. Slow steps replace it with
+# their own message, and the status manager restores it when such a step finishes.
+RECONCILING_STATUS_MESSAGE = "Reconciling charm state"
+
 
 class StatefulCharmBase(ops.CharmBase):
     """Charm base class with state management."""
 
     def __init__(self, *args: typing.Any):
         super().__init__(*args)
+        self._maintenance_status_stack: list[str] = []
 
         try:
             self.state = State.from_charm(self)
         except CharmConfigInvalidError as exc:
             self.unit.status = ops.BlockedStatus(exc.msg)
             return
+
+    @contextlib.contextmanager
+    def maintenance_status(self, message: str) -> Generator[None, None, None]:
+        """Show a maintenance message for the duration of a long-running step.
+
+        Entering the context replaces the unit status with ``message``. Leaving it restores
+        the message of the enclosing step, or the generic :data:`RECONCILING_STATUS_MESSAGE`
+        at the top level, so a finished step never leaves a stale message on screen.
+
+        The restore only happens if this step's message is still showing. A nested step
+        restores its own parent in its own ``finally``, and a status set by something other
+        than this manager (for example a ``WaitingStatus`` raised while waiting for the
+        leader) is left untouched.
+
+        Args:
+            message: The maintenance message to show while the context is active.
+        """
+        self.unit.status = ops.MaintenanceStatus(message)
+        self._maintenance_status_stack.append(message)
+        try:
+            yield
+        finally:
+            self._maintenance_status_stack.pop()
+            if self.unit.status == ops.MaintenanceStatus(message):
+                parent = (
+                    self._maintenance_status_stack[-1] if self._maintenance_status_stack else None
+                )
+                self.unit.status = ops.MaintenanceStatus(parent or RECONCILING_STATUS_MESSAGE)
 
     def load_charm_config(
         self,

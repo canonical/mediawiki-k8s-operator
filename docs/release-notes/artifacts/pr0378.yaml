@@ -1,0 +1,18 @@
+version_schema: 2
+
+changes:
+  - title: Added contextual maintenance status messages during reconciliation
+    author: hk21702
+    type: minor
+    description: >-
+      Added contextual maintenance status messages during reconciliation for
+      select, potentially long-running tasks, such as localisation cache rebuilding,
+      Composer dependency installation and updates, and MediaWiki installation.
+      Previously, reconciliation showed a single generic static message, which gave little indication of
+      what was being processed. Once each task finishes, the charm reverts to
+      the previous uncleared message or the generic one.
+    urls:
+      pr:
+        - "https://github.com/canonical/mediawiki-k8s-operator/pull/378"
+    visibility: public
+    highlight: false

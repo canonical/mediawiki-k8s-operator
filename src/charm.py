@@ -46,7 +46,7 @@ from relations.tls import Tls
 from relations.tracing import Tracing
 from relations.valkey import Valkey
 from shellbox import Shellbox
-from state import StatefulCharmBase
+from state import RECONCILING_STATUS_MESSAGE, StatefulCharmBase
 from types_ import ForceReconciliationAction, OperationMode, SetMaintenanceModeAction
 
 _ALLOWED_MAINTENANCE_SCRIPTS = frozenset(
@@ -376,7 +376,7 @@ class Charm(StatefulCharmBase):
             _event: The event that triggered the reconciliation.
             force: Whether to force updates and rebuilds regardless of state.
         """
-        self.unit.status = MaintenanceStatus("Reconciling charm state")
+        self.unit.status = MaintenanceStatus(RECONCILING_STATUS_MESSAGE)
         logger.info("Starting reconciliation due to event: %s", _event)
         if not self._git_sync.is_ready():
             logger.info("Reconciliation process terminated early, git-sync sidecar is not ready")
