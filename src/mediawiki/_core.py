@@ -807,31 +807,32 @@ class MediaWiki(
         # It can be updated later with the user settings if required
         self._localisation_cache_reconciliation()
 
-        for attempt in range(1, constants.INSTALL_MAX_ATTEMPTS + 1):
-            result = self._run_maintenance_script(["installPreConfigured"])
-            if result.return_code == 0:
-                logger.info("MediaWiki installation script output:\n%s", result.stdout)
-                break
-            logger.error(
-                "MediaWiki installation attempt %s of %s failed with return code %s\n"
-                "stdout: %s\nstderr: %s",
-                attempt,
-                constants.INSTALL_MAX_ATTEMPTS,
-                result.return_code,
-                result.stdout,
-                result.stderr,
-            )
-            if attempt < constants.INSTALL_MAX_ATTEMPTS:
-                if database_empty_at_install_start:
-                    self._reset_partially_initialized_database()
-                else:
-                    try:
-                        self.update_database_schema()
-                    except MediaWikiInstallError as e:
-                        logger.warning("Database schema update before retry failed: %s", e)
-                time.sleep(constants.INSTALL_RETRY_INTERVAL)
-        else:
-            raise MediaWikiInstallError("MediaWiki installation failed; see logs for details.")
+        with self._charm.maintenance_status("Installing MediaWiki"):
+            for attempt in range(1, constants.INSTALL_MAX_ATTEMPTS + 1):
+                result = self._run_maintenance_script(["installPreConfigured"])
+                if result.return_code == 0:
+                    logger.info("MediaWiki installation script output:\n%s", result.stdout)
+                    break
+                logger.error(
+                    "MediaWiki installation attempt %s of %s failed with return code %s\n"
+                    "stdout: %s\nstderr: %s",
+                    attempt,
+                    constants.INSTALL_MAX_ATTEMPTS,
+                    result.return_code,
+                    result.stdout,
+                    result.stderr,
+                )
+                if attempt < constants.INSTALL_MAX_ATTEMPTS:
+                    if database_empty_at_install_start:
+                        self._reset_partially_initialized_database()
+                    else:
+                        try:
+                            self.update_database_schema()
+                        except MediaWikiInstallError as e:
+                            logger.warning("Database schema update before retry failed: %s", e)
+                    time.sleep(constants.INSTALL_RETRY_INTERVAL)
+            else:
+                raise MediaWikiInstallError("MediaWiki installation failed; see logs for details.")
         logger.info("Completed MediaWiki install script")
 
         # Restore user settings and run the database upgrade to finish setting up user enabled extensions.
