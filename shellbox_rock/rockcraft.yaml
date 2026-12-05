@@ -4,10 +4,10 @@
 name: shellbox
 summary: Private Shellbox command execution
 description: Shellbox sidecar runtime for MediaWiki command execution
-base: ubuntu@26.04
+base: ubuntu@26.10
 run-user: _daemon_
 license: Apache-2.0
-version: "1.0.2"
+version: "1.0.3"
 platforms:
   amd64:
 

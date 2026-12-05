@@ -4,10 +4,10 @@
 name: mediawiki
 summary: MediaWiki rock
 description: MediaWiki OCI image for the MediaWiki charm
-base: ubuntu@26.04
+base: ubuntu@26.10
 run-user: _daemon_
 license: GPL-3.0
-version: "1.0.2"
+version: "1.0.3"
 platforms:
   amd64:
 parts:
