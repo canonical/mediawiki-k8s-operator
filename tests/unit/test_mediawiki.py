@@ -2787,7 +2787,15 @@ class TestComposerLockSync:
             elif running_service is not None:
                 mediawiki._container.add_layer(
                     "existing",
-                    {"services": {running_service: {"command": "unused", "startup": "disabled"}}},
+                    {
+                        "services": {
+                            running_service: {
+                                "override": "replace",
+                                "command": "unused",
+                                "startup": "disabled",
+                            }
+                        }
+                    },
                 )
                 mediawiki._container.start(running_service)
             composer = mocker.spy(mediawiki, "_composer_reconciliation")
