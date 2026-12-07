@@ -7,6 +7,7 @@ import json
 import logging
 
 import mysql.connector
+import ops
 import pytest
 from charmlibs.pathops import ensure_contents
 from charms.smtp_integrator.v0.smtp import AuthType, SmtpRelationData, TransportSecurity
@@ -28,7 +29,7 @@ from relations.metrics import Metrics
 from relations.tracing import Tracing
 from relations.valkey import ValkeyConnectionInfo
 from shellbox import SHELLBOX_URL, Shellbox
-from state import CharmConfigInvalidError, StatefulCharmBase
+from state import RECONCILING_STATUS_MESSAGE, CharmConfigInvalidError, StatefulCharmBase
 from tests.unit.conftest import DEFAULT_TRACING_SAMPLING_PROBABILITY, MOCK_COMPOSER_LOCK, ExecCmd
 from types_ import (
     CommandExecResult,
@@ -704,6 +705,44 @@ class TestReconciliation:
         container = state_out.get_container(Charm._CONTAINER_NAME)
         assert container.service_statuses[MediaWiki._SERVICE_NAME] == pebble.ServiceStatus.ACTIVE
         assert MediaWiki._LOGROTATE_SERVICE_NAME in container.plan.services
+
+    def test_generic_status_restored_before_settings_after_composer(
+        self,
+        ctx: testing.Context,
+        configured_state: testing.State,
+        mock_database_cursor: MockType,
+        mocker: MockerFixture,
+    ) -> None:
+        """A finished Composer run does not leave its message on screen for the settings step."""
+        mock_database_cursor.fetchone.return_value = ("installed_flag",)
+        observed: dict[str, ops.StatusBase] = {}
+
+        def fake_run_cli(self_, cmd, *_args, **_kwargs):
+            if "composer" in cmd[0]:
+                observed["composer"] = self_._charm.unit.status
+            return CommandExecResult(return_code=0, stdout="ok", stderr="")
+
+        def fake_settings(self_, *args, **kwargs):
+            observed.setdefault("settings", self_._charm.unit.status)
+            return False
+
+        mocker.patch.object(MediaWiki, "_run_cli", autospec=True, side_effect=fake_run_cli)
+        mocker.patch.object(
+            MediaWiki, "_settings_reconciliation", autospec=True, side_effect=fake_settings
+        )
+
+        with ctx(ctx.on.update_status(), configured_state) as mgr:
+            config = mgr.charm.load_charm_config()
+            mgr.charm.mediawiki._reconcile_configuration(
+                make_mediawiki_peer_state(
+                    composer_lock=MOCK_COMPOSER_LOCK, leader_state_hash=config.state_hash
+                )
+            )
+
+        # The Composer step owns its message; on exit the manager falls back to the generic
+        # message before the settings step runs.
+        assert observed["composer"] == ops.MaintenanceStatus("Updating Composer dependencies")
+        assert observed["settings"] == ops.MaintenanceStatus(RECONCILING_STATUS_MESSAGE)
 
     def test_failed_maintenance_entry_stops_workers_without_acknowledging(
         self,
@@ -1894,6 +1933,89 @@ class TestInstall:
         mock_reset.assert_not_called()
         assert mock_update.call_count == 2
 
+    def test_status_during_install_then_generic_before_settings(
+        self,
+        ctx: testing.Context,
+        active_state: testing.State,
+        mocker: MockerFixture,
+    ) -> None:
+        """The unit reports the install while it runs, then the generic message before settings."""
+        observed: dict[str, ops.StatusBase] = {}
+
+        def fake_run(self_, args, *_args, **_kwargs):
+            if args and args[0] == "installPreConfigured":
+                observed["install"] = self_._charm.unit.status
+            return CommandExecResult(return_code=0, stdout="ok", stderr="")
+
+        mocker.patch.object(
+            MediaWiki, "_run_maintenance_script", autospec=True, side_effect=fake_run
+        )
+        real_settings = MediaWiki._settings_reconciliation
+
+        def fake_settings(self_, *args, **kwargs):
+            # Only the pass after the install is of interest; the first pass precedes it.
+            if "install" in observed and "after_install" not in observed:
+                observed["after_install"] = self_._charm.unit.status
+            return real_settings(self_, *args, **kwargs)
+
+        mocker.patch.object(
+            MediaWiki, "_settings_reconciliation", autospec=True, side_effect=fake_settings
+        )
+
+        with ctx(ctx.on.update_status(), active_state) as mgr:
+            mgr.charm.mediawiki._reconcile_configuration(make_mediawiki_peer_state())
+
+        assert observed["install"] == ops.MaintenanceStatus("Installing MediaWiki")
+        assert observed["after_install"] == ops.MaintenanceStatus(RECONCILING_STATUS_MESSAGE)
+
+
+class TestStatusManager:
+    """Tests for the scoped maintenance status manager on the charm base."""
+
+    def test_top_level_step_falls_back_to_generic(
+        self, ctx: testing.Context, active_state: testing.State
+    ) -> None:
+        """Leaving a top-level step restores the generic reconciling message."""
+        with ctx(ctx.on.update_status(), active_state) as mgr:
+            with mgr.charm.maintenance_status("Doing something slow"):
+                assert mgr.charm.unit.status == ops.MaintenanceStatus("Doing something slow")
+            assert mgr.charm.unit.status == ops.MaintenanceStatus(RECONCILING_STATUS_MESSAGE)
+
+    def test_nested_step_restores_parent_message(
+        self, ctx: testing.Context, active_state: testing.State
+    ) -> None:
+        """Leaving a nested step restores the enclosing step's message, not the generic one."""
+        with ctx(ctx.on.update_status(), active_state) as mgr:
+            with mgr.charm.maintenance_status("Outer step"):
+                with mgr.charm.maintenance_status("Inner step"):
+                    assert mgr.charm.unit.status == ops.MaintenanceStatus("Inner step")
+                assert mgr.charm.unit.status == ops.MaintenanceStatus("Outer step")
+            assert mgr.charm.unit.status == ops.MaintenanceStatus(RECONCILING_STATUS_MESSAGE)
+
+    def test_foreign_status_set_inside_step_is_left_alone(
+        self, ctx: testing.Context, active_state: testing.State
+    ) -> None:
+        """A status set by something other than the manager is not overwritten on exit.
+
+        This covers the non-leader install wait, which sets a WaitingStatus directly.
+        """
+        with ctx(ctx.on.update_status(), active_state) as mgr:
+            with mgr.charm.maintenance_status("Installing MediaWiki"):
+                mgr.charm.unit.status = ops.WaitingStatus("Waiting for leader to do something")
+            assert mgr.charm.unit.status == ops.WaitingStatus("Waiting for leader to do something")
+
+    def test_status_restored_when_step_raises(
+        self, ctx: testing.Context, active_state: testing.State
+    ) -> None:
+        """The manager restores the parent message even when the step raises."""
+        with ctx(ctx.on.update_status(), active_state) as mgr:
+            with (
+                pytest.raises(ValueError, match="boom"),
+                mgr.charm.maintenance_status("Failing step"),
+            ):
+                raise ValueError("boom")
+            assert mgr.charm.unit.status == ops.MaintenanceStatus(RECONCILING_STATUS_MESSAGE)
+
 
 class TestMediaWikiSecrets:
     def test_generate_returns_instance(self) -> None:
@@ -2161,7 +2283,7 @@ class TestCacheSettings:
     ) -> None:
         """Losing Valkey stops the workload without switching storage backends."""
         state = dataclasses.replace(
-            active_state, unit_status=MaintenanceStatus("Reconciling charm state")
+            active_state, unit_status=MaintenanceStatus(RECONCILING_STATUS_MESSAGE)
         )
         with ctx(ctx.on.update_status(), state) as mgr:
             mediawiki = mgr.charm.mediawiki
@@ -4202,6 +4324,60 @@ class TestComposerChangeDetection:
 
         assert not ExecCmd.COMPOSER_CLEAR_CACHE.ran_in(ctx.exec_history[Charm._CONTAINER_NAME])
 
+    @pytest.mark.parametrize(
+        ("update_dependencies", "expected_message"),
+        [
+            (True, "Updating Composer dependencies"),
+            (False, "Installing Composer dependencies"),
+        ],
+        ids=["update", "install"],
+    )
+    def test_status_during_composer_run(
+        self,
+        ctx: testing.Context,
+        active_state: testing.State,
+        update_dependencies: bool,
+        expected_message: str,
+        mocker: MockerFixture,
+    ) -> None:
+        """The unit reports which Composer operation is running while it runs."""
+        observed: list[ops.StatusBase] = []
+
+        def fake_run(self_, cmd, *_args, **_kwargs):
+            if "composer" in cmd[0]:
+                observed.append(self_._charm.unit.status)
+            return CommandExecResult(return_code=0, stdout="ok", stderr="")
+
+        mocker.patch.object(MediaWiki, "_run_cli", autospec=True, side_effect=fake_run)
+
+        with ctx(ctx.on.update_status(), active_state) as mgr:
+            mgr.charm.mediawiki._composer_reconciliation(
+                {"require": {"mediawiki/semantic-media-wiki": "^3.2"}},
+                update_dependencies=update_dependencies,
+                lock_content=MOCK_COMPOSER_LOCK,
+            )
+
+        assert observed == [ops.MaintenanceStatus(expected_message)]
+
+    def test_skipped_composer_run_leaves_status_unchanged(
+        self, ctx: testing.Context, active_state: testing.State
+    ) -> None:
+        """A skipped Composer run does not replace the status with a Composer message."""
+        composer_json = {"require": {"mediawiki/semantic-media-wiki": "^3.2"}}
+        with ctx(ctx.on.update_status(), active_state) as mgr:
+            mgr.charm.mediawiki._composer_reconciliation(
+                composer_json, update_dependencies=False, lock_content=MOCK_COMPOSER_LOCK
+            )
+            # Use a unique message: the manager restores the generic one when it exits.
+            sentinel = ops.MaintenanceStatus("sentinel")
+            mgr.charm.unit.status = sentinel
+            ran = mgr.charm.mediawiki._composer_reconciliation(
+                composer_json, update_dependencies=False, lock_content=MOCK_COMPOSER_LOCK
+            )
+
+        assert ran is False
+        assert mgr.charm.unit.status == sentinel
+
     @pytest.mark.parametrize("leader", [True, False])
     @pytest.mark.parametrize("force", [True, False])
     def test_install_requires_lock(
@@ -4294,6 +4470,29 @@ class TestLocalisationCacheRebuild:
             relation.local_unit_data[mediawiki_peers.MediaWikiPeers.L10N_CACHE_VERSION_KEY]
             == "1.46.0"
         )
+
+    def test_status_during_rebuild(
+        self,
+        ctx: testing.Context,
+        active_state: testing.State,
+        mocker: MockerFixture,
+    ) -> None:
+        """The unit reports the localisation cache rebuild while it runs."""
+        observed: list[ops.StatusBase] = []
+
+        def fake_run(self_, args, *_args, **_kwargs):
+            if args and args[0] == "rebuildLocalisationCache":
+                observed.append(self_._charm.unit.status)
+            return CommandExecResult(return_code=0, stdout="ok", stderr="")
+
+        mocker.patch.object(
+            MediaWiki, "_run_maintenance_script", autospec=True, side_effect=fake_run
+        )
+
+        with ctx(ctx.on.update_status(), active_state) as mgr:
+            mgr.charm.mediawiki._localisation_cache_reconciliation(False, False)
+
+        assert observed == [ops.MaintenanceStatus("Rebuilding localisation cache")]
 
     def test_skips_when_version_matches_and_nothing_changed(
         self,
