@@ -1222,7 +1222,7 @@ class TestSetMaintenanceModeAction:
         active_state: testing.State,
         mediawiki_replica_relation: testing.PeerRelation,
     ) -> None:
-        """Without a message, no message is recorded; Juju supplies the action default."""
+        """Without a message, Juju supplies the action default."""
         state_out = ctx.run(
             ctx.on.action("set-maintenance-mode", params={"enabled": True}),
             active_state,
@@ -1230,7 +1230,10 @@ class TestSetMaintenanceModeAction:
 
         app_data = state_out.get_relation(mediawiki_replica_relation.id).local_app_data
         assert app_data[MediaWikiPeers.OPERATION_MODE_KEY] == OperationMode.MAINTENANCE.value
-        assert MediaWikiPeers.MAINTENANCE_MESSAGE_KEY not in app_data
+        assert (
+            app_data[MediaWikiPeers.MAINTENANCE_MESSAGE_KEY]
+            == "MediaWiki is undergoing maintenance"
+        )
 
     def test_enable_with_empty_message(
         self,
