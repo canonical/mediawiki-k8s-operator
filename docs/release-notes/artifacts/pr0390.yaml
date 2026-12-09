@@ -1,0 +1,15 @@
+version_schema: 2
+
+changes:
+  - title: Updated database connection flags to use the new SSL configuration
+    author: hk21702
+    type: minor
+    description: >-
+      Updated the generated MediaWiki database configuration to enable SSL
+      through the `ssl` setting instead of the `DBO_SSL` flag, aligning with
+      the new SSL configuration approach. This has no behavioural change.
+    urls:
+      pr:
+        - "https://github.com/canonical/mediawiki-k8s-operator/pull/390"
+    visibility: internal
+    highlight: false
