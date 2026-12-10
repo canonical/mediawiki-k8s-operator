@@ -333,7 +333,8 @@ class _SettingsMixin(_MediaWikiBase):
                 'user' => '{utils.escape_php_string(db_data.username)}',
                 'password' => '{utils.escape_php_string(db_data.password)}',
                 'type' => 'mysql',
-                'flags' => DBO_DEFAULT | DBO_SSL,
+                'flags' => DBO_DEFAULT,
+                'ssl' => true,
                 'load' => 0,
             ]""")
         ]
