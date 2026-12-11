@@ -10,6 +10,7 @@ from typing import ClassVar, Generator
 
 import mysql.connector
 from charms.data_platform_libs.v0.data_interfaces import DatabaseRequires, DatabaseRequiresEvents
+from mysql.connector import errorcode
 from mysql.connector.abstracts import MySQLConnectionAbstract
 from ops import CharmBase, Object
 
@@ -29,6 +30,19 @@ class Database(Object):
 
     REDACTION: ClassVar[RelationRedaction] = RelationRedaction(
         fields=("password",), references=("secret-user",)
+    )
+
+    # These client errors mean the server could not be reached or the connection was lost,
+    # whether while connecting or during an operation on an established connection. They are
+    # transient, so the event is deferred to be retried.
+    _UNREACHABLE_ERRNOS: ClassVar[frozenset[int]] = frozenset(
+        {
+            errorcode.CR_CONN_HOST_ERROR,
+            errorcode.CR_UNKNOWN_HOST,
+            errorcode.CR_SERVER_GONE_ERROR,
+            errorcode.CR_SERVER_LOST,
+            errorcode.CR_SERVER_LOST_EXTENDED,
+        }
     )
 
     def __init__(self, charm: CharmBase, relation_name: str, database_name: str):
@@ -174,8 +188,9 @@ class Database(Object):
             A database connection object.
 
         Raises:
-            MediaWikiWaitingStatusException: If the database configuration is not ready.
-            mysql.connector.Error: MySQL errors.
+            MediaWikiWaitingStatusException: If the database configuration is not ready, or the
+                database cannot be reached. The latter defers the event so it is retried.
+            mysql.connector.Error: Errors raised by operations run on the connection.
         """
         database = self.get_relation_data()
         cnx = None
@@ -196,10 +211,30 @@ class Database(Object):
                 raise Exception("Unexpected MySQL connection type.")
             yield cnx
         except mysql.connector.Error as e:
-            logger.info("MySQL connection error: %s", e.errno)
+            logger.info("MySQL connector error: %s", e.errno)
             if e.errno < 0:
-                logger.debug("MySQL connection failed; traceback: %s", traceback.format_exc())
-            raise e
+                logger.debug("MySQL connector failed; traceback: %s", traceback.format_exc())
+            if e.errno not in self._UNREACHABLE_ERRNOS:
+                raise
+            raise MediaWikiWaitingStatusException(
+                f"Database cannot be reached: {e}", defer=True
+            ) from e
+        except Exception as e:
+            # The MySQL C extension raises errors that are not mysql.connector.Error subclasses,
+            # so classify those by error number too.
+            errno = getattr(e, "errno", None)
+            logger.info("MySQL connection error: %s", errno)
+            if errno not in self._UNREACHABLE_ERRNOS:
+                raise
+            raise MediaWikiWaitingStatusException(
+                f"Database cannot be reached: {e}", defer=True
+            ) from e
         finally:
             if cnx:
-                cnx.close()
+                try:
+                    cnx.close()
+                except (mysql.connector.Error, OSError) as e:
+                    # Closing a lost connection can fail, but the server ends the session (and
+                    # discards any uncommitted work) either way. Raising here would replace the
+                    # error being handled, or fail work that has already been committed.
+                    logger.warning("Failed to close database connection: %s", e)

@@ -354,6 +354,35 @@ def ssh_key_secret() -> testing.Secret:
     )
 
 
+class FakeClock:
+    """A stand-in for the ``time`` module that only moves forward when code sleeps."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.sleeps: list[float] = []
+
+    def time(self) -> float:
+        """Return the current fake time."""
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        """Advance the fake time by ``seconds``."""
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+@pytest.fixture
+def fake_db_clock(mocker: MockerFixture) -> FakeClock:
+    """Make the database retry loop run instantly and deterministically.
+
+    Only the ``time`` module used by ``mediawiki._database`` is replaced, so ops, logging and
+    the rest of the test keep the real clock.
+    """
+    clock = FakeClock()
+    mocker.patch("mediawiki._database.time", clock)
+    return clock
+
+
 @pytest.fixture(autouse=True)
 def mock_mysql(mocker: MockerFixture) -> MockType:
     """Default MySQL connector mock."""

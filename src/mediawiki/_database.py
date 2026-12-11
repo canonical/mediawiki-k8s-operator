@@ -17,6 +17,7 @@ from mysql.connector.abstracts import MySQLCursorAbstract
 from exceptions import (
     MediaWikiBlockedStatusException,
     MediaWikiInstallError,
+    MediaWikiStatusException,
     MediaWikiWaitingStatusException,
 )
 from mediawiki import constants
@@ -79,18 +80,27 @@ class _DatabaseMixin(_MediaWikiBase):
 
     @staticmethod
     def _db_retry_deco(func: Callable[..., T]) -> Callable[..., T]:
-        """Decorator to retry a database operation with a timeout."""
+        """Decorator to retry a database operation with a timeout.
+
+        A status exception is re-raised once retries are exhausted, as it already carries the
+        state the unit should be in. Any other persistent failure blocks the unit, since retrying
+        an operation the database keeps rejecting will not help.
+        """
 
         @functools.wraps(func)
         def wrapper(self: _DatabaseMixin) -> T:
             deadline = time.time() + constants.DB_CHECK_TIMEOUT
+            last_error: Exception | None = None
             while time.time() < deadline:
                 try:
                     return func(self)
                 except (mysql.connector.Error, MediaWikiWaitingStatusException) as e:
+                    last_error = e
                     logger.warning("Database operation failed with error: %s", e)
                     time.sleep(constants.DB_CHECK_INTERVAL)
             else:
+                if isinstance(last_error, MediaWikiStatusException):
+                    raise last_error
                 raise MediaWikiBlockedStatusException("MySQL database operation failed")
 
         return wrapper
@@ -99,22 +109,18 @@ class _DatabaseMixin(_MediaWikiBase):
     def _set_database_initialized(self) -> None:
         """Mark the MediaWiki database as initialized by creating a flag table."""
         with self._database.get_database_connection() as cnx:
-            try:
-                cursor = cnx.cursor()
-                # Should be safe since _INSTALLED_FLAG_TABLE is a constant.
-                cursor.execute(
-                    f"""
-                    CREATE TABLE IF NOT EXISTS {_INSTALLED_FLAG_TABLE} (
-                        id INT AUTO_INCREMENT PRIMARY KEY,
-                        installed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                    );
-                    """
-                )
-                cnx.commit()
-                logger.debug("Marked database as initialized")
-            except Exception:
-                cnx.rollback()
-                raise
+            cursor = cnx.cursor()
+            # Should be safe since _INSTALLED_FLAG_TABLE is a constant.
+            cursor.execute(
+                f"""
+                CREATE TABLE IF NOT EXISTS {_INSTALLED_FLAG_TABLE} (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    installed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+                """
+            )
+            cnx.commit()
+            logger.debug("Marked database as initialized")
 
     @_db_retry_deco
     def _is_database_initialized(self) -> bool:
@@ -142,23 +148,19 @@ class _DatabaseMixin(_MediaWikiBase):
     def _reset_partially_initialized_database(self) -> None:
         """Drop tables created by a failed first-time MediaWiki installation attempt."""
         with self._database.get_database_connection() as cnx:
-            try:
-                cursor = cnx.cursor()
-                cursor.execute("SET FOREIGN_KEY_CHECKS = 0;")
-                cursor.execute("SHOW FULL TABLES WHERE Table_type = 'BASE TABLE';")
-                rows = cast(Sequence[Sequence[object]], cursor.fetchall())
-                tables = [str(row[0]) for row in rows]
-                for table in tables:
-                    escaped_table = table.replace("`", "``")
-                    cursor.execute(f"DROP TABLE IF EXISTS `{escaped_table}`;")
-                cursor.execute("SET FOREIGN_KEY_CHECKS = 1;")
-                cnx.commit()
-                logger.info(
-                    "Dropped %s tables from failed MediaWiki installation attempt", len(tables)
-                )
-            except Exception:
-                cnx.rollback()
-                raise
+            cursor = cnx.cursor()
+            cursor.execute("SET FOREIGN_KEY_CHECKS = 0;")
+            cursor.execute("SHOW FULL TABLES WHERE Table_type = 'BASE TABLE';")
+            rows = cast(Sequence[Sequence[object]], cursor.fetchall())
+            tables = [str(row[0]) for row in rows]
+            for table in tables:
+                escaped_table = table.replace("`", "``")
+                cursor.execute(f"DROP TABLE IF EXISTS `{escaped_table}`;")
+            cursor.execute("SET FOREIGN_KEY_CHECKS = 1;")
+            cnx.commit()
+            logger.info(
+                "Dropped %s tables from failed MediaWiki installation attempt", len(tables)
+            )
 
     @_db_retry_deco
     def _reconcile_primary_key_compatibility(self) -> None:
@@ -190,83 +192,80 @@ class _DatabaseMixin(_MediaWikiBase):
 
         Raises:
             MediaWikiBlockedStatusException: If the database operation fails persistently.
+            MediaWikiWaitingStatusException: If the database cannot be reached, deferring the
+                event so it is retried.
         """
         column = _PRIMARY_KEY_EQUIVALENT_COLUMN
         with self._database.get_database_connection() as cnx:
-            try:
-                cursor = cnx.cursor()
-                # Bound the wait for each table's metadata lock so a contended DDL statement
-                # fails fast (and is retried by the decorator) instead of blocking every query
-                # that queues behind it.
-                cursor.execute(f"SET SESSION lock_wait_timeout = {int(_DDL_LOCK_WAIT_TIMEOUT)};")
-                for table in constants.PRIMARY_KEY_LESS_TABLES:
-                    if not self._table_exists(cursor, table):
-                        logger.warning(
-                            "Table %s is listed in PRIMARY_KEY_LESS_TABLES but does not exist; skipping.",
-                            table,
-                        )
-                        continue
+            cursor = cnx.cursor()
+            # Bound the wait for each table's metadata lock so a contended DDL statement
+            # fails fast (and is retried by the decorator) instead of blocking every query
+            # that queues behind it.
+            cursor.execute(f"SET SESSION lock_wait_timeout = {int(_DDL_LOCK_WAIT_TIMEOUT)};")
+            for table in constants.PRIMARY_KEY_LESS_TABLES:
+                if not self._table_exists(cursor, table):
+                    logger.warning(
+                        "Table %s is listed in PRIMARY_KEY_LESS_TABLES but does not exist; skipping.",
+                        table,
+                    )
+                    continue
 
-                    has_column = self._table_has_column(cursor, table, column)
-                    # Every key (the PRIMARY KEY or a non-null unique key) that satisfies Group
-                    # Replication's primary-key-equivalent requirement, with its columns.
-                    compliant_keys = self._group_replication_keys(cursor, table)
+                has_column = self._table_has_column(cursor, table, column)
+                # Every key (the PRIMARY KEY or a non-null unique key) that satisfies Group
+                # Replication's primary-key-equivalent requirement, with its columns.
+                compliant_keys = self._group_replication_keys(cursor, table)
 
-                    if has_column:
-                        # The surrogate is redundant if any compliant key is independent of the
-                        # charm-managed column (does not include it), so the table stays
-                        # Group-Replication-compliant without the surrogate.
-                        surrogate_redundant = any(
-                            column not in cols for cols in compliant_keys.values()
-                        )
-                        if surrogate_redundant:
-                            # The unique key needs to be dropped first as it does not support instant.
-                            # We do this online to reduce cost. The column can then be dropped instantly.
-                            try:
-                                cursor.execute(
-                                    f"ALTER TABLE `{table}` DROP INDEX `{column}_uniq`, "
-                                    f"ALGORITHM=INPLACE, LOCK=NONE;"
-                                )
-                                cursor.execute(
-                                    f"ALTER TABLE `{table}` DROP COLUMN `{column}`, "
-                                    f"ALGORITHM=INSTANT;"
-                                )
-                                logger.info(
-                                    "Dropped charm-managed surrogate key %s.%s; table now has "
-                                    "its own primary key or non-null unique key.",
-                                    table,
-                                    column,
-                                )
-                            except mysql.connector.Error as exc:
-                                logger.warning(
-                                    "Could not cheaply drop redundant surrogate key %s.%s "
-                                    "(%s); leaving it in place. It is harmless and can be "
-                                    "removed later.",
-                                    table,
-                                    column,
-                                    exc,
-                                )
-                        else:
-                            self._complete_surrogate_key(cursor, table, column, compliant_keys)
-                        continue
+                if has_column:
+                    # The surrogate is redundant if any compliant key is independent of the
+                    # charm-managed column (does not include it), so the table stays
+                    # Group-Replication-compliant without the surrogate.
+                    surrogate_redundant = any(
+                        column not in cols for cols in compliant_keys.values()
+                    )
+                    if surrogate_redundant:
+                        # The unique key needs to be dropped first as it does not support instant.
+                        # We do this online to reduce cost. The column can then be dropped instantly.
+                        try:
+                            cursor.execute(
+                                f"ALTER TABLE `{table}` DROP INDEX `{column}_uniq`, "
+                                f"ALGORITHM=INPLACE, LOCK=NONE;"
+                            )
+                            cursor.execute(
+                                f"ALTER TABLE `{table}` DROP COLUMN `{column}`, ALGORITHM=INSTANT;"
+                            )
+                            logger.info(
+                                "Dropped charm-managed surrogate key %s.%s; table now has "
+                                "its own primary key or non-null unique key.",
+                                table,
+                                column,
+                            )
+                        except mysql.connector.Error as exc:
+                            logger.warning(
+                                "Could not cheaply drop redundant surrogate key %s.%s "
+                                "(%s); leaving it in place. It is harmless and can be "
+                                "removed later.",
+                                table,
+                                column,
+                                exc,
+                            )
+                    else:
+                        self._complete_surrogate_key(cursor, table, column, compliant_keys)
+                    continue
 
-                    # The table already satisfies Group Replication on its own (its own primary
-                    # key or a non-null unique key) without the charm-managed surrogate. It is
-                    # likely no longer PK-less and can be removed from PRIMARY_KEY_LESS_TABLES.
-                    if compliant_keys:
-                        logger.warning(
-                            "Table %s is listed in PRIMARY_KEY_LESS_TABLES but already satisfies "
-                            "the Group Replication primary-key requirement on its own; it can "
-                            "likely be removed from that list.",
-                            table,
-                        )
-                        continue
+                # The table already satisfies Group Replication on its own (its own primary
+                # key or a non-null unique key) without the charm-managed surrogate. It is
+                # likely no longer PK-less and can be removed from PRIMARY_KEY_LESS_TABLES.
+                if compliant_keys:
+                    logger.warning(
+                        "Table %s is listed in PRIMARY_KEY_LESS_TABLES but already satisfies "
+                        "the Group Replication primary-key requirement on its own; it can "
+                        "likely be removed from that list.",
+                        table,
+                    )
+                    continue
 
-                    self._add_surrogate_key(cursor, table, column)
-                cnx.commit()
-            except Exception:
-                cnx.rollback()
-                raise
+                self._add_surrogate_key(cursor, table, column)
+            cnx.commit()
 
     def _complete_surrogate_key(
         self,
@@ -361,48 +360,46 @@ class _DatabaseMixin(_MediaWikiBase):
         for the next reconciliation run rather than blocking the unit.
 
         Raises:
-            MediaWikiBlockedStatusException: If the database connection fails persistently.
+            MediaWikiBlockedStatusException: If the database operation fails persistently.
+            MediaWikiWaitingStatusException: If the database cannot be reached, deferring the
+                event so it is retried.
         """
         with self._database.get_database_connection() as cnx:
-            try:
-                cursor = cnx.cursor()
-                # Bound the wait for each table's metadata lock so a contended rebuild fails fast
-                # (and is retried on the next run) instead of blocking queries queued behind it.
-                cursor.execute(f"SET SESSION lock_wait_timeout = {int(_DDL_LOCK_WAIT_TIMEOUT)};")
-                for table in constants.MYISAM_TABLES:
-                    if not self._table_exists(cursor, table):
-                        logger.warning(
-                            "Table %s is listed in MYISAM_TABLES but does not exist; skipping.",
-                            table,
-                        )
-                        continue
+            cursor = cnx.cursor()
+            # Bound the wait for each table's metadata lock so a contended rebuild fails fast
+            # (and is retried on the next run) instead of blocking queries queued behind it.
+            cursor.execute(f"SET SESSION lock_wait_timeout = {int(_DDL_LOCK_WAIT_TIMEOUT)};")
+            for table in constants.MYISAM_TABLES:
+                if not self._table_exists(cursor, table):
+                    logger.warning(
+                        "Table %s is listed in MYISAM_TABLES but does not exist; skipping.",
+                        table,
+                    )
+                    continue
 
-                    engine = self._table_engine(cursor, table)
-                    if engine is None or engine.upper() != "MYISAM":
-                        logger.debug(
-                            "Table %s is on engine %s, not MyISAM; skipping conversion.",
-                            table,
-                            engine,
-                        )
-                        continue
+                engine = self._table_engine(cursor, table)
+                if engine is None or engine.upper() != "MYISAM":
+                    logger.debug(
+                        "Table %s is on engine %s, not MyISAM; skipping conversion.",
+                        table,
+                        engine,
+                    )
+                    continue
 
-                    try:
-                        cursor.execute(f"ALTER TABLE `{table}` ENGINE=InnoDB;")
-                        logger.info("Converted table %s from MyISAM to InnoDB.", table)
-                    except mysql.connector.Error as exc:
-                        # Best-effort remediation: a contended or rejected rebuild is left for the
-                        # next reconciliation run rather than blocking the unit. searchindex on
-                        # MyISAM still functions; it is only Group-Replication-incompatible.
-                        logger.warning(
-                            "Could not convert table %s from MyISAM to InnoDB (%s); leaving it in "
-                            "place. It will be retried on the next reconciliation run.",
-                            table,
-                            exc,
-                        )
-                cnx.commit()
-            except Exception:
-                cnx.rollback()
-                raise
+                try:
+                    cursor.execute(f"ALTER TABLE `{table}` ENGINE=InnoDB;")
+                    logger.info("Converted table %s from MyISAM to InnoDB.", table)
+                except mysql.connector.Error as exc:
+                    # Best-effort remediation: a contended or rejected rebuild is left for the
+                    # next reconciliation run rather than blocking the unit. searchindex on
+                    # MyISAM still functions; it is only Group-Replication-incompatible.
+                    logger.warning(
+                        "Could not convert table %s from MyISAM to InnoDB (%s); leaving it in "
+                        "place. It will be retried on the next reconciliation run.",
+                        table,
+                        exc,
+                    )
+            cnx.commit()
 
     @staticmethod
     def _table_exists(cursor: MySQLCursorAbstract, table: str) -> bool:

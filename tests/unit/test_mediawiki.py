@@ -30,7 +30,12 @@ from relations.tracing import Tracing
 from relations.valkey import ValkeyConnectionInfo
 from shellbox import SHELLBOX_URL, Shellbox
 from state import RECONCILING_STATUS_MESSAGE, CharmConfigInvalidError, StatefulCharmBase
-from tests.unit.conftest import DEFAULT_TRACING_SAMPLING_PROBABILITY, MOCK_COMPOSER_LOCK, ExecCmd
+from tests.unit.conftest import (
+    DEFAULT_TRACING_SAMPLING_PROBABILITY,
+    MOCK_COMPOSER_LOCK,
+    ExecCmd,
+    FakeClock,
+)
 from types_ import (
     CommandExecResult,
     DatabaseConfig,
@@ -1782,6 +1787,25 @@ class TestStorageEngineCompatibility:
             "could not convert" in record.message.lower() and "searchindex" in record.message
             for record in caplog.records
         ), caplog.records
+
+
+class TestDatabaseRetry:
+    def test_status_exception_is_retried_then_reraised(self, fake_db_clock: FakeClock) -> None:
+        """A status exception is retried, then re-raised unchanged when retries run out.
+
+        The exception already carries the state the unit should be in, so the retry loop must
+        not replace it with a generic blocked status.
+        """
+
+        @MediaWiki._db_retry_deco
+        def unreachable(self: MediaWiki) -> None:
+            raise MediaWikiWaitingStatusException("Database cannot be reached", defer=True)
+
+        with pytest.raises(MediaWikiWaitingStatusException, match="cannot be reached") as exc_info:
+            unreachable(None)  # type: ignore[arg-type]
+
+        assert exc_info.value.defer is True
+        assert fake_db_clock.now >= constants.DB_CHECK_TIMEOUT
 
 
 class TestInstall:
