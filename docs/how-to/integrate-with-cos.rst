@@ -28,7 +28,7 @@ Deploy the `OpenTelemetry Collector K8s charm <https://charmhub.io/opentelemetry
 
 .. code-block:: bash
 
-   juju deploy opentelemetry-collector-k8s --channel 2/stable
+   juju deploy opentelemetry-collector-k8s --channel 0.130/stable
 
 .. vale Canonical.007-Headings-sentence-case = NO
 
@@ -53,6 +53,7 @@ The following examples assume that you deployed |COS| in a model named ``cos``, 
          juju integrate opentelemetry-collector-k8s:grafana-dashboards-provider admin/cos.grafana-dashboards
          juju integrate opentelemetry-collector-k8s:send-loki-logs admin/cos.loki-logging
          juju integrate opentelemetry-collector-k8s:send-remote-write admin/cos.mimir-receive-remote-write
+         juju integrate opentelemetry-collector-k8s:send-traces admin/cos.otelcol-receive-traces
 
    .. tab:: COS Lite
 
@@ -71,21 +72,42 @@ Integrate MediaWiki with the OpenTelemetry Collector
 
 Finally, relate the MediaWiki charm to the OpenTelemetry Collector charm to start sending metrics and logs to |COS|.
 
-.. code-block:: bash
+.. tabs::
+   .. tab:: COS
 
-   juju integrate mediawiki-k8s:grafana-dashboard opentelemetry-collector-k8s:grafana-dashboards-consumer
-   juju integrate mediawiki-k8s:logging opentelemetry-collector-k8s:receive-loki-logs
-   juju integrate mediawiki-k8s:metrics-endpoint opentelemetry-collector-k8s:metrics-endpoint
+      .. code-block:: bash
+
+         juju integrate mediawiki-k8s:grafana-dashboard opentelemetry-collector-k8s:grafana-dashboards-consumer
+         juju integrate mediawiki-k8s:logging opentelemetry-collector-k8s:receive-loki-logs
+         juju integrate mediawiki-k8s:metrics-endpoint opentelemetry-collector-k8s:metrics-endpoint
+         juju integrate mediawiki-k8s:workload-tracing opentelemetry-collector-k8s:receive-traces
+
+   .. tab:: COS Lite
+
+      .. code-block:: bash
+
+         juju integrate mediawiki-k8s:grafana-dashboard opentelemetry-collector-k8s:grafana-dashboards-consumer
+         juju integrate mediawiki-k8s:logging opentelemetry-collector-k8s:receive-loki-logs
+         juju integrate mediawiki-k8s:metrics-endpoint opentelemetry-collector-k8s:metrics-endpoint
 
 The ``metrics-endpoint`` relation also enables MediaWiki's built-in operational
 metrics through a local ``statsd-exporter`` service. Removing the last metrics
 consumer disables native metrics and stops this exporter. No additional charm
 configuration is required.
 
-You should now be able to access a Grafana dashboard named ``MediaWiki Operator Overview`` in the Grafana instance that |COS| provides.
+You should now be able to access the MediaWiki dashboards in the Grafana instance that |COS| provides:
 
-Native MediaWiki metrics are available to query in COS, but the bundled
-dashboard does not include panels for them.
+* ``MediaWiki / Overview``: unit health, traffic, slow traces and recent errors.
+* ``MediaWiki / Web``: requests, the MediaWiki container's PHP-FPM pool, Apache and static asset synchronization.
+* ``MediaWiki / Application``: native MediaWiki metrics, the job queue, ClamAV, traces and application logs.
+* ``MediaWiki / Shellbox``: the Shellbox sidecar.
+
+.. note::
+   Trace panels require the optional
+   :ref:`workload-tracing <reference_relation_endpoints_workload_tracing>` relation
+   and a Tempo data source in Grafana.
+
+   If you are not using tracing, such as if using COS Lite where tracing is unavailable, the trace panels in Grafana will not display any data, but all other panels will function normally.
 
 .. seealso::
 
