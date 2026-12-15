@@ -1,0 +1,282 @@
+# Copyright 2026 Canonical Ltd.
+# See LICENSE file for licensing details.
+
+# Scrape target availability is covered by the COS generic HostDown and
+# HostMetricsMissing rules. Juju topology matchers and labels are injected
+# automatically when these rules are forwarded.
+groups:
+  - name: jobqueue
+    rules:
+      - alert: MediaWikiJobQueueDelayed
+        # This measures jobs that were picked up, not jobs still waiting in the queue.
+        # Only time spent waiting after a job is ready is counted.
+        expr: |
+          sum by (juju_model, juju_model_uuid, juju_application) (
+            rate(mediawiki_jobqueue_pickup_delay_seconds_sum{container="mediawiki"}[5m])
+          )
+          /
+          sum by (juju_model, juju_model_uuid, juju_application) (
+            rate(mediawiki_jobqueue_pickup_delay_seconds_count{container="mediawiki"}[5m])
+          )
+          > 600
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: MediaWiki jobs picked up in '{{ $labels.juju_application }}' waited over 10 minutes.
+          description: >-
+            Jobs in application '{{ $labels.juju_application }}' of model '{{ $labels.juju_model }}'
+            have waited a mean of {{ $value | humanizeDuration }} before being picked up for at least
+            30 minutes. Deferred work such as link tables, category membership, search index
+            updates, and notifications can be delayed. Check the job runner logs and the Job queue
+            panels of the MediaWiki Application dashboard for failing or long-running job types,
+            and add units if the job runners cannot keep up with the insertion rate.
+
+      - alert: MediaWikiJobQueueNotProcessing
+        # MediaWikiJobQueueDelayed has no samples when nothing is popped, so this covers a
+        # stopped runner. Idle wikis with no new jobs stay silent; a backlog that stops draining
+        # without new inserts is not detectable without a queue length metric.
+        expr: |
+          sum by (juju_model, juju_model_uuid, juju_application) (
+            increase(mediawiki_jobqueue_events_total{container="mediawiki",event="inserts_actual"}[30m])
+          ) > 0
+          unless
+          sum by (juju_model, juju_model_uuid, juju_application) (
+            increase(mediawiki_jobqueue_events_total{container="mediawiki",event="pops"}[30m])
+          ) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: MediaWiki jobs are being queued in '{{ $labels.juju_application }}' but none are being run.
+          description: >-
+            Application '{{ $labels.juju_application }}' of model '{{ $labels.juju_model }}' has
+            queued new jobs but popped none in the trailing 30 minutes, sustained for 15 minutes.
+            Deferred work such as link tables, category membership, search index updates, and
+            notifications is not being processed. Check that the job runner service is running on
+            each unit and review its logs and the Redis connection.
+
+  - name: api
+    rules:
+      - alert: MediaWikiActionAPIFaults
+        # Action API faults are returned with HTTP 200, so the log-based 5xx alert misses them.
+        # Successful requests are counted by api_executeTiming_seconds and failed requests by
+        # api_errors, so their sum is the total. The `or` keeps the denominator present when
+        # every request fails. Require several faults, not a minimum traffic rate, so a quiet
+        # wiki can still alert.
+        expr: |
+          sum by (juju_model, juju_model_uuid, juju_application) (
+            increase(mediawiki_api_errors{container="mediawiki", exception_cause="server_error"}[10m])
+          )
+          /
+          (
+            (
+              sum by (juju_model, juju_model_uuid, juju_application) (
+                increase(mediawiki_api_executeTiming_seconds_count{container="mediawiki"}[10m])
+              )
+              or
+              0 * sum by (juju_model, juju_model_uuid, juju_application) (
+                increase(mediawiki_api_errors{container="mediawiki"}[10m])
+              )
+            )
+            +
+            sum by (juju_model, juju_model_uuid, juju_application) (
+              increase(mediawiki_api_errors{container="mediawiki"}[10m])
+            )
+          )
+          > 0.02
+          and
+          sum by (juju_model, juju_model_uuid, juju_application) (
+            increase(mediawiki_api_errors{container="mediawiki", exception_cause="server_error"}[10m])
+          )
+          >= 6
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Over 2% of Action API requests to '{{ $labels.juju_application }}' are failing.
+          description: >-
+            {{ $value | humanizePercentage }} of Action API requests to application
+            '{{ $labels.juju_application }}' in model '{{ $labels.juju_model }}' have failed with
+            internal server errors for at least 15 minutes, with at least six failures per
+            ten-minute window. These faults are returned with HTTP 200, so they do not appear as
+            web server errors, but editors, bots, and the visual editor receive
+            internal_api_error responses. Check the API errors by module and by code panels of
+            the MediaWiki Application dashboard and the MediaWiki logs for the exceptions raised.
+
+      - alert: MediaWikiActionAPIFaults
+        # Critical tier, matching the 5% threshold of MediaWikiHighServerErrorRate.
+        expr: |
+          sum by (juju_model, juju_model_uuid, juju_application) (
+            increase(mediawiki_api_errors{container="mediawiki", exception_cause="server_error"}[10m])
+          )
+          /
+          (
+            (
+              sum by (juju_model, juju_model_uuid, juju_application) (
+                increase(mediawiki_api_executeTiming_seconds_count{container="mediawiki"}[10m])
+              )
+              or
+              0 * sum by (juju_model, juju_model_uuid, juju_application) (
+                increase(mediawiki_api_errors{container="mediawiki"}[10m])
+              )
+            )
+            +
+            sum by (juju_model, juju_model_uuid, juju_application) (
+              increase(mediawiki_api_errors{container="mediawiki"}[10m])
+            )
+          )
+          > 0.05
+          and
+          sum by (juju_model, juju_model_uuid, juju_application) (
+            increase(mediawiki_api_errors{container="mediawiki", exception_cause="server_error"}[10m])
+          )
+          >= 6
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: Over 5% of Action API requests to '{{ $labels.juju_application }}' are failing.
+          description: >-
+            {{ $value | humanizePercentage }} of Action API requests to application
+            '{{ $labels.juju_application }}' in model '{{ $labels.juju_model }}' have failed with
+            internal server errors for at least 10 minutes, with at least six failures per
+            ten-minute window. These faults are returned with HTTP 200, so they do not appear as
+            web server errors, but edits through the visual editor and bots are
+            failing at a rate comparable to a web outage. Check the API errors by module and by code panels of
+            the MediaWiki Application dashboard and the MediaWiki logs for the exceptions raised.
+
+  # Warning-level cause indicators. They do not prove user impact; volume gates and long
+  # `for` durations keep restarts, deployments, and quiet periods from firing them.
+  - name: caches
+    rules:
+      - alert: MediaWikiParserCacheLowHitRate
+        # Use the miss fraction so a cache with no hit series still alerts.
+        expr: |
+          sum by (juju_model, juju_model_uuid, juju_application) (
+            increase(mediawiki_ParserCache_operation_total{container="mediawiki", status="miss"}[15m])
+          )
+          /
+          sum by (juju_model, juju_model_uuid, juju_application) (
+            increase(mediawiki_ParserCache_operation_total{container="mediawiki", status=~"hit|miss"}[15m])
+          )
+          > 0.5
+          and
+          sum by (juju_model, juju_model_uuid, juju_application) (
+            increase(mediawiki_ParserCache_operation_total{container="mediawiki", status=~"hit|miss"}[15m])
+          )
+          >= 1000
+        for: 1h
+        keep_firing_for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Parser cache hit rate in '{{ $labels.juju_application }}' is below 50%.
+          description: >-
+            {{ $value | humanizePercentage }} of parser cache lookups in application
+            '{{ $labels.juju_application }}' of model '{{ $labels.juju_model }}' have missed for
+            at least one hour. A sustained miss rate can raise CPU and database load. Check the
+            ParserCache misses by reason panel of the MediaWiki Application dashboard. Consider
+            recent configuration changes, upgrades, or invalidations. If absent misses persist,
+            check whether Valkey is accepting writes and has enough memory.
+
+      - alert: MediaWikiResourceLoaderCacheLowHitRate
+        # Minified output is cached in APCu, which is local to each unit.
+        expr: |
+          sum by (juju_model, juju_model_uuid, juju_application, juju_unit) (
+            increase(mediawiki_resourceloader_cache_total{container="mediawiki", status="miss"}[15m])
+          )
+          /
+          sum by (juju_model, juju_model_uuid, juju_application, juju_unit) (
+            increase(mediawiki_resourceloader_cache_total{container="mediawiki", status=~"hit|miss"}[15m])
+          )
+          > 0.5
+          and
+          sum by (juju_model, juju_model_uuid, juju_application, juju_unit) (
+            increase(mediawiki_resourceloader_cache_total{container="mediawiki", status=~"hit|miss"}[15m])
+          )
+          >= 1000
+        for: 1h
+        keep_firing_for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: ResourceLoader cache hit rate on '{{ $labels.juju_unit }}' is below 50%.
+          description: >-
+            {{ $value | humanizePercentage }} of ResourceLoader minification lookups on unit
+            '{{ $labels.juju_unit }}' of application '{{ $labels.juju_application }}' in model
+            '{{ $labels.juju_model }}' have missed for at least one hour. Check for changes to
+            extensions, skins, or gadgets, repeated PHP-FPM restarts, or pressure on the unit's
+            local APCu cache. The miss rate alone does not distinguish these causes.
+
+  - name: resourceloader
+    rules:
+      - alert: MediaWikiResourceLoaderSlowModuleBuilds
+        # Apply the time and volume gates per module, but fire only once per application.
+        expr: |
+          max by (juju_model, juju_model_uuid, juju_application) (
+            (
+              sum by (juju_model, juju_model_uuid, juju_application, name) (
+                increase(mediawiki_resourceloader_build_seconds_sum{container="mediawiki"}[15m])
+              )
+              /
+              sum by (juju_model, juju_model_uuid, juju_application, name) (
+                increase(mediawiki_resourceloader_build_seconds_count{container="mediawiki"}[15m])
+              )
+            ) > 1
+            and
+            sum by (juju_model, juju_model_uuid, juju_application, name) (
+              increase(mediawiki_resourceloader_build_seconds_count{container="mediawiki"}[15m])
+            ) >= 10
+          )
+        for: 30m
+        keep_firing_for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: ResourceLoader module builds in '{{ $labels.juju_application }}' exceed 1 second.
+          description: >-
+            For at least 30 minutes, application '{{ $labels.juju_application }}' in model
+            '{{ $labels.juju_model }}' has had ResourceLoader modules with mean build times
+            above 1 second. The highest qualifying mean at the last evaluation was
+            {{ $value | humanizeDuration }}. Inspect mediawiki_resourceloader_build_seconds_sum
+            and mediawiki_resourceloader_build_seconds_count by module name to find slow modules.
+            Check for recent changes, slow database or file access, and a cold cache.
+
+  - name: static_assets
+    rules:
+      - alert: MediaWikiStaticAssetsSyncFailing
+        # Fast failures can reset the error counter between scrapes. Frequent process
+        # starts without an initial sync also indicate that git-sync is not making progress.
+        expr: |
+          (
+            sum by (juju_model, juju_model_uuid, juju_application, juju_unit) (
+              increase(git_sync_count_total{container="git-sync", status="error"}[15m])
+            ) > 0
+            or
+            (
+              max by (juju_model, juju_model_uuid, juju_application, juju_unit) (
+                changes(process_start_time_seconds{container="git-sync"}[15m])
+              ) >= 3
+              unless
+              max by (juju_model, juju_model_uuid, juju_application, juju_unit) (
+                git_sync_count_total{container="git-sync", status="success"}
+              ) > 0
+            )
+          )
+          unless
+          sum by (juju_model, juju_model_uuid, juju_application, juju_unit) (
+            increase(git_sync_count_total{container="git-sync", status=~"success|noop"}[15m])
+          ) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Static assets on '{{ $labels.juju_unit }}' are not being synced.
+          description: >-
+            Git-sync on unit '{{ $labels.juju_unit }}' of application
+            '{{ $labels.juju_application }}' in model '{{ $labels.juju_model }}' has been failing
+            sync attempts or repeatedly restarting without completing an initial sync for at least
+            15 minutes. Its assets may be outdated or missing. Check the git-sync logs, repository
+            reachability, and the static-assets-git-repo, static-assets-git-ref, ssh-key, and
+            ssh-known-hosts configuration.

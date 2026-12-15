@@ -1,0 +1,173 @@
+# Copyright 2026 Canonical Ltd.
+# See LICENSE file for licensing details.
+
+# The %%juju_topology%% stub must be the last matcher in each stream selector; it is replaced,
+# together with a trailing comma, by Juju topology matchers when these rules are forwarded.
+# Web request rules exclude requests addressed to localhost, which are internal traffic such
+# as job runner dispatches.
+groups:
+  - name: web
+    rules:
+      - alert: MediaWikiHighServerErrorRate
+        # Require several failures, not a minimum traffic rate, so a quiet wiki can still alert.
+        expr: |
+          (
+            sum by (juju_model, juju_model_uuid, juju_application) (
+              count_over_time({pebble_service="mediawiki", %%juju_topology%%}
+                |= "request_duration_microseconds=" !~ ` hostname=localhost(:[0-9]+)?$`
+                | logfmt | status=~"5[0-9]{2}" | __error__="" [5m])
+            )
+            /
+            sum by (juju_model, juju_model_uuid, juju_application) (
+              count_over_time({pebble_service="mediawiki", %%juju_topology%%}
+                |= "request_duration_microseconds=" !~ ` hostname=localhost(:[0-9]+)?$`
+                | logfmt | status=~"[1-5][0-9]{2}" | __error__="" [5m])
+            )
+          ) > 0.05
+          and
+          sum by (juju_model, juju_model_uuid, juju_application) (
+            count_over_time({pebble_service="mediawiki", %%juju_topology%%}
+              |= "request_duration_microseconds=" !~ ` hostname=localhost(:[0-9]+)?$`
+              | logfmt | status=~"5[0-9]{2}" | __error__="" [5m])
+          ) >= 6
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: Over 5% of requests to '{{ $labels.juju_application }}' fail with a server error.
+          description: >-
+            More than 5% of web requests to application '{{ $labels.juju_application }}' in model
+            '{{ $labels.juju_model }}' have returned a 5xx status for at least 10 minutes, with
+            at least six errors per five-minute window. Use the server error logs in the
+            MediaWiki Web dashboard to find the failing paths and units, then check the MediaWiki
+            exception logs and the database and Redis integrations.
+
+      - alert: MediaWikiHighRequestLatency
+        # Typical p95 is well under a second. The 10m window and 15m `for` absorb short spikes.
+        expr: |
+          quantile_over_time(0.95,
+            {pebble_service="mediawiki", %%juju_topology%%}
+              |= "request_duration_microseconds=" !~ ` hostname=localhost(:[0-9]+)?$`
+              | logfmt
+              | unwrap request_duration_microseconds | __error__="" [10m]
+          ) by (juju_model, juju_model_uuid, juju_application) > 2000000
+          and
+          sum by (juju_model, juju_model_uuid, juju_application) (
+            count_over_time({pebble_service="mediawiki", %%juju_topology%%}
+              |= "request_duration_microseconds=" !~ ` hostname=localhost(:[0-9]+)?$` [10m])
+          ) >= 200
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: The 95th percentile response time of '{{ $labels.juju_application }}' exceeds 2 seconds.
+          description: >-
+            The 95th percentile duration of web requests to application
+            '{{ $labels.juju_application }}' in model '{{ $labels.juju_model }}' has exceeded
+            2 seconds for at least 15 minutes. In the MediaWiki Web dashboard, check whether the
+            PHP-FPM worker pool is at its limit; if so, increase php-fpm-max-children or add
+            units. Otherwise, use the slowest paths panel and traces to find the slow dependency,
+            such as the database, Redis, or Shellbox.
+
+      - alert: MediaWikiHighRequestLatency
+        # Critical tier: a sustained p95 above 5 seconds means many users are getting pages
+        # slowly enough to abandon them, and abandoned requests may not show up as server errors.
+        expr: |
+          quantile_over_time(0.95,
+            {pebble_service="mediawiki", %%juju_topology%%}
+              |= "request_duration_microseconds=" !~ ` hostname=localhost(:[0-9]+)?$`
+              | logfmt
+              | unwrap request_duration_microseconds | __error__="" [10m]
+          ) by (juju_model, juju_model_uuid, juju_application) > 5000000
+          and
+          sum by (juju_model, juju_model_uuid, juju_application) (
+            count_over_time({pebble_service="mediawiki", %%juju_topology%%}
+              |= "request_duration_microseconds=" !~ ` hostname=localhost(:[0-9]+)?$` [10m])
+          ) >= 200
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: The 95th percentile response time of '{{ $labels.juju_application }}' exceeds 5 seconds.
+          description: >-
+            The 95th percentile duration of web requests to application
+            '{{ $labels.juju_application }}' in model '{{ $labels.juju_model }}' has exceeded
+            5 seconds for at least 15 minutes. Many users are getting pages slowly enough to
+            abandon them, and abandoned requests may not appear as server errors. In the
+            MediaWiki Web dashboard, check whether the PHP-FPM worker pool is at its limit; if so,
+            increase php-fpm-max-children or add units. Otherwise, use the slowest paths panel and
+            traces to find the slow dependency, such as the database, Redis, or Shellbox.
+
+  - name: shellbox
+    rules:
+      - alert: MediaWikiShellboxRequestsFailing
+        expr: |
+          (
+            sum by (juju_model, juju_model_uuid, juju_application) (
+              count_over_time({pebble_service="shellbox-apache2", %%juju_topology%%}
+                |= "request_duration_microseconds="
+                | logfmt | path != "/shellbox/healthz"
+                | status=~"[45][0-9]{2}" | __error__="" [15m])
+            )
+            /
+            sum by (juju_model, juju_model_uuid, juju_application) (
+              count_over_time({pebble_service="shellbox-apache2", %%juju_topology%%}
+                |= "request_duration_microseconds="
+                | logfmt | path != "/shellbox/healthz"
+                | status=~"[1-5][0-9]{2}" | __error__="" [15m])
+            )
+          ) > 0.1
+          and
+          sum by (juju_model, juju_model_uuid, juju_application) (
+            count_over_time({pebble_service="shellbox-apache2", %%juju_topology%%}
+              |= "request_duration_microseconds="
+              | logfmt | path != "/shellbox/healthz"
+              | status=~"[1-5][0-9]{2}" | __error__="" [15m])
+          ) >= 10
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Over 10% of Shellbox requests in '{{ $labels.juju_application }}' fail.
+          description: >-
+            More than 10% of Shellbox requests in application '{{ $labels.juju_application }}' of
+            model '{{ $labels.juju_model }}' have failed for at least 15 minutes, breaking
+            features that run external commands, such as media handling and syntax highlighting.
+            Commands that exit with an error do not count; failures indicate rejected
+            authentication or Shellbox server errors. Check the failed request logs in the
+            MediaWiki Shellbox dashboard and the Shellbox container logs.
+
+  - name: antivirus
+    rules:
+      - alert: MediaWikiFreshClamChecksMissing
+        # Use the local MediaWiki readiness requests to identify units active both now
+        # and a day ago, even when freshclam itself stops logging. The path filter avoids
+        # double quotes because COS's rule transform corrupts quotes nested in literals.
+        expr: |
+          (
+            sum by (juju_model, juju_model_uuid, juju_application, juju_unit) (
+              count_over_time({pebble_service="mediawiki", %%juju_topology%%}
+                |~ ` path=./w/api\.php. ` |~ ` hostname=localhost(:[0-9]+)?$` [1h])
+            ) > 0
+            and
+            sum by (juju_model, juju_model_uuid, juju_application, juju_unit) (
+              count_over_time({pebble_service="mediawiki", %%juju_topology%%}
+                |~ ` path=./w/api\.php. ` |~ ` hostname=localhost(:[0-9]+)?$` [1h] offset 24h)
+            ) > 0
+          )
+          unless
+          sum by (juju_model, juju_model_uuid, juju_application, juju_unit) (
+            count_over_time({pebble_service="freshclam", %%juju_topology%%}
+              |~ `daily\.c[lv]d (updated|database is up-to-date)` [24h])
+          ) > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: No successful FreshClam signature check on '{{ $labels.juju_unit }}' in 24 hours.
+          description: >-
+            No successful check of the daily ClamAV signatures was logged on unit
+            '{{ $labels.juju_unit }}' of application '{{ $labels.juju_application }}' in model
+            '{{ $labels.juju_model }}' in the last 24 hours. Check whether freshclam is running
+            and look for download errors, mirror rate limiting, or blocked egress in the
+            MediaWiki Application dashboard. Verify which signatures clamd has loaded.

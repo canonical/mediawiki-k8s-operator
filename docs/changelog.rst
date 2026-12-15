@@ -12,6 +12,17 @@ The format is based on `Keep a Changelog <https://keepachangelog.com/en/1.1.0/>`
 
 Each revision is versioned by the date of the revision.
 
+2026-12-11
+----------
+
+- Add built-in Prometheus and Loki alert rules. Critical alerts cover
+  user-facing failures such as server errors, Action API faults and high
+  response times.
+- Add warning-level alerts for early signs of degradation, including a delayed
+  or stalled job queue, failing static asset synchronization, Shellbox
+  failures, missed ClamAV signature updates, low cache hit rates and slow
+  ResourceLoader module builds.
+
 2026-12-09
 ----------
 

@@ -1,0 +1,20 @@
+version_schema: 2
+
+changes:
+  - title: Added built-in alerts for MediaWiki failures and performance indicators
+    author: hk21702
+    type: major
+    description: >-
+      Added Prometheus and Loki alert rules that are forwarded to COS through
+      the metrics-endpoint and logging relations. Critical alerts cover
+      user-facing failures such as server errors, Action API faults and high
+      response times. Warnings cover early signs of degradation, including a
+      delayed or stalled job queue, failing static asset synchronization,
+      Shellbox failures, missed ClamAV signature updates, low cache hit rates
+      and slow ResourceLoader module builds. The alerts complement the generic
+      COS rules that already alert on unreachable scrape targets.
+    urls:
+      pr:
+        - "https://github.com/canonical/mediawiki-k8s-operator/pull/391"
+    visibility: public
+    highlight: true
