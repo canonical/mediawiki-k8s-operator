@@ -1,0 +1,87 @@
+name: Build MediaWiki Pro rock
+
+# Builds the MediaWiki rock with Ubuntu Pro (esm-apps) so it includes
+# ESM-only security fixes, such as ImageMagick on Ubuntu 26.04.
+# The rock must stay private: it is encrypted before upload and never
+# pushed to GHCR or Charmhub. See the Ubuntu Pro Description, section 10.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-pro-rock
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    environment: ubuntu-pro
+    timeout-minutes: 120
+    env:
+      # Newest imagemagick fix for resolute: USN-9762-1 (2026-12-10).
+      IMAGEMAGICK_MIN: "8:7.1.2.18+dfsg1-1ubuntu0.1~esm9"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check secrets are set
+        env:
+          UBUNTU_PRO_TOKEN: ${{ secrets.UBUNTU_PRO_TOKEN }}
+          PRO_ARTIFACT_PASSPHRASE: ${{ secrets.PRO_ARTIFACT_PASSPHRASE }}
+        run: |
+          missing=0
+          [ -n "$UBUNTU_PRO_TOKEN" ] || { echo "::error::UBUNTU_PRO_TOKEN is not set in the ubuntu-pro environment"; missing=1; }
+          [ -n "$PRO_ARTIFACT_PASSPHRASE" ] || { echo "::error::PRO_ARTIFACT_PASSPHRASE is not set in the ubuntu-pro environment"; missing=1; }
+          exit "$missing"
+
+      - name: Attach Ubuntu Pro
+        id: attach
+        env:
+          UBUNTU_PRO_TOKEN: ${{ secrets.UBUNTU_PRO_TOKEN }}
+        run: |
+          sudo pro attach --no-auto-enable "$UBUNTU_PRO_TOKEN"
+          sudo pro status --all
+
+      - name: Pack with esm-apps
+        id: pack
+        uses: canonical/craft-actions/rockcraft/pack@5d072661cd0e3a60ad1b79d6ba93db88344e2b5b # v1
+        with:
+          path: mediawiki_rock
+          pro: esm-apps
+          verbosity: verbose
+
+      - name: Detach Ubuntu Pro
+        if: always() && steps.attach.outcome == 'success'
+        run: sudo pro detach --assume-yes
+
+      - name: Check ImageMagick in the rock is the ESM build
+        env:
+          ROCK: ${{ steps.pack.outputs.rocks }}
+        run: |
+          sudo rockcraft.skopeo --insecure-policy copy "oci-archive:$ROCK" docker-daemon:mediawiki-pro:check
+          VER=$(docker run --rm --entrypoint dpkg-query mediawiki-pro:check -W -f='${Version}' imagemagick)
+          echo "imagemagick in rock: $VER (minimum $IMAGEMAGICK_MIN)"
+          if ! dpkg --compare-versions "$VER" ge "$IMAGEMAGICK_MIN"; then
+            echo "::error::imagemagick $VER is older than $IMAGEMAGICK_MIN; was the rock built without Ubuntu Pro?"
+            exit 1
+          fi
+
+      - name: Encrypt rock
+        env:
+          ROCK: ${{ steps.pack.outputs.rocks }}
+          PASSPHRASE: ${{ secrets.PRO_ARTIFACT_PASSPHRASE }}
+        run: |
+          mkdir -p out
+          gpg --batch --yes --pinentry-mode loopback --symmetric --cipher-algo AES256 \
+            --passphrase-fd 0 -o "out/$(basename "$ROCK").gpg" "$ROCK" <<< "$PASSPHRASE"
+          rm -f "$ROCK"
+
+      - name: Upload encrypted rock
+        uses: actions/upload-artifact@v4
+        with:
+          name: mediawiki-pro-rock
+          path: out/*.gpg
+          retention-days: 3
+          if-no-files-found: error

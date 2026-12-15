@@ -1,0 +1,17 @@
+version_schema: 2
+
+changes:
+  - title: Added a manual workflow that builds the MediaWiki rock with Ubuntu Pro
+    author: minulo
+    type: minor
+    description: >-
+      Added a manually triggered workflow that packs the MediaWiki rock with
+      the Ubuntu Pro esm-apps service, so the rock includes security fixes that
+      Ubuntu 26.04 ships only through Ubuntu Pro, such as those for ImageMagick.
+      The workflow checks the ImageMagick version inside the rock and keeps the
+      rock private by encrypting it before upload.
+    urls:
+      pr:
+        - "https://github.com/canonical/mediawiki-k8s-operator/pulls"
+    visibility: internal
+    highlight: false
