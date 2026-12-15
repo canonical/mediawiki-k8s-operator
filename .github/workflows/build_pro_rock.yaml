@@ -1,19 +1,27 @@
 name: Build MediaWiki Pro rock
 
 # Builds the MediaWiki rock with Ubuntu Pro (esm-apps) so it includes
-# ESM-only security fixes, such as ImageMagick on Ubuntu 26.04.
-# The rock must stay private: it is encrypted before upload and never
-# pushed to GHCR or Charmhub. See the Ubuntu Pro Description, section 10.
+# ESM-only security fixes, such as ImageMagick on Ubuntu 26.04, and pushes
+# it to the private package ghcr.io/canonical/mediawiki-pro.
+#
+# The image must stay private (Ubuntu Pro Description, section 10): it is
+# never pushed to Charmhub or to the public mediawiki packages. The package
+# must already exist and must not be public; the workflow checks both before
+# it builds and checks again after it pushes.
 
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
+  packages: write
 
 concurrency:
   group: build-pro-rock
   cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/canonical/mediawiki-pro
 
 jobs:
   build:
@@ -26,15 +34,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check secrets are set
+      - name: Check the Pro token is set
         env:
           UBUNTU_PRO_TOKEN: ${{ secrets.UBUNTU_PRO_TOKEN }}
-          PRO_ARTIFACT_PASSPHRASE: ${{ secrets.PRO_ARTIFACT_PASSPHRASE }}
         run: |
-          missing=0
-          [ -n "$UBUNTU_PRO_TOKEN" ] || { echo "::error::UBUNTU_PRO_TOKEN is not set in the ubuntu-pro environment"; missing=1; }
-          [ -n "$PRO_ARTIFACT_PASSPHRASE" ] || { echo "::error::PRO_ARTIFACT_PASSPHRASE is not set in the ubuntu-pro environment"; missing=1; }
-          exit "$missing"
+          if [ -z "$UBUNTU_PRO_TOKEN" ]; then
+            echo "::error::UBUNTU_PRO_TOKEN is not set in the ubuntu-pro environment"
+            exit 1
+          fi
+
+      - name: Check the package exists and is not public
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          repo="${IMAGE#ghcr.io/}"
+          # A public package hands out anonymous pull tokens; a private or internal one does not.
+          anon=$(curl -s "https://ghcr.io/token?scope=repository:${repo}:pull" | jq -r '.token // empty')
+          if [ -n "$anon" ] && curl -sf -o /dev/null -H "Authorization: Bearer $anon" "https://ghcr.io/v2/${repo}/tags/list"; then
+            echo "::error::$IMAGE can be pulled anonymously. Make it private before building a Pro rock."
+            exit 1
+          fi
+          # The package must already exist, so this workflow never creates one with the wrong visibility.
+          if ! skopeo list-tags --creds "${{ github.actor }}:${GH_TOKEN}" "docker://$IMAGE" > /dev/null; then
+            echo "::error::$IMAGE does not exist or this repository has no access to it. Create it and give mediawiki-k8s-operator Write access in its Actions settings."
+            exit 1
+          fi
 
       - name: Attach Ubuntu Pro
         id: attach
@@ -57,6 +81,7 @@ jobs:
         run: sudo pro detach --assume-yes
 
       - name: Check ImageMagick in the rock is the ESM build
+        id: check
         env:
           ROCK: ${{ steps.pack.outputs.rocks }}
         run: |
@@ -67,21 +92,58 @@ jobs:
             echo "::error::imagemagick $VER is older than $IMAGEMAGICK_MIN; was the rock built without Ubuntu Pro?"
             exit 1
           fi
+          echo "imagemagick=$VER" >> "$GITHUB_OUTPUT"
+          echo "esm=$(echo "$VER" | grep -oE 'esm[0-9]+' | tail -1)" >> "$GITHUB_OUTPUT"
 
-      - name: Encrypt rock
+      - name: Push to the private package
+        id: push
         env:
           ROCK: ${{ steps.pack.outputs.rocks }}
-          PASSPHRASE: ${{ secrets.PRO_ARTIFACT_PASSPHRASE }}
+          GH_TOKEN: ${{ github.token }}
+          ESM: ${{ steps.check.outputs.esm }}
         run: |
-          mkdir -p out
-          gpg --batch --yes --pinentry-mode loopback --symmetric --cipher-algo AES256 \
-            --passphrase-fd 0 -o "out/$(basename "$ROCK").gpg" "$ROCK" <<< "$PASSPHRASE"
-          rm -f "$ROCK"
+          ROCK_VERSION=$(grep -E '^version:' mediawiki_rock/rockcraft.yaml | head -1 | tr -d '"' | awk '{print $2}')
+          # A new tag for every run: Kubernetes does not pull an image again for a tag it already has.
+          TAG="${ROCK_VERSION}-${ESM}-${GITHUB_SHA::7}-r${GITHUB_RUN_NUMBER}"
+          sudo rockcraft.skopeo --insecure-policy copy \
+            --dest-creds "${{ github.actor }}:${GH_TOKEN}" \
+            "oci-archive:$ROCK" "docker://$IMAGE:$TAG"
+          DIGEST=$(skopeo inspect --creds "${{ github.actor }}:${GH_TOKEN}" --format '{{.Digest}}' "docker://$IMAGE:$TAG")
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
 
-      - name: Upload encrypted rock
-        uses: actions/upload-artifact@v4
-        with:
-          name: mediawiki-pro-rock
-          path: out/*.gpg
-          retention-days: 3
-          if-no-files-found: error
+      - name: Check the package is still not public
+        run: |
+          repo="${IMAGE#ghcr.io/}"
+          anon=$(curl -s "https://ghcr.io/token?scope=repository:${repo}:pull" | jq -r '.token // empty')
+          if [ -n "$anon" ] && curl -sf -o /dev/null -H "Authorization: Bearer $anon" "https://ghcr.io/v2/${repo}/tags/list"; then
+            echo "::error::$IMAGE is public. Make it private now and delete the pushed version."
+            exit 1
+          fi
+
+      - name: Summary for the deployment
+        env:
+          TAG: ${{ steps.push.outputs.tag }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          IM: ${{ steps.check.outputs.imagemagick }}
+        run: |
+          {
+            echo "## MediaWiki Pro rock"
+            echo
+            echo "- Image: \`$IMAGE:$TAG\`"
+            echo "- Digest: \`$DIGEST\`"
+            echo "- ImageMagick: \`$IM\`"
+            echo
+            echo "To deploy, write \`pro-image.yaml\` with a read-only pull credential:"
+            echo
+            echo '```yaml'
+            echo "registrypath: $IMAGE:$TAG"
+            echo "username: <pull-user>"
+            echo "password: <read:packages token>"
+            echo '```'
+            echo
+            echo '```bash'
+            echo "juju attach-resource mediawiki-k8s mediawiki-image=./pro-image.yaml"
+            echo "juju ssh --container mediawiki mediawiki-k8s/0 dpkg-query -W imagemagick"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

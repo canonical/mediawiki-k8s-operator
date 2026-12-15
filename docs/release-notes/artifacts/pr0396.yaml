@@ -8,10 +8,11 @@ changes:
       Added a manually triggered workflow that packs the MediaWiki rock with
       the Ubuntu Pro esm-apps service, so the rock includes security fixes that
       Ubuntu 26.04 ships only through Ubuntu Pro, such as those for ImageMagick.
-      The workflow checks the ImageMagick version inside the rock and keeps the
-      rock private by encrypting it before upload.
+      The workflow checks the ImageMagick version inside the rock and pushes it
+      to a private package, after checking that the package cannot be pulled
+      anonymously.
     urls:
       pr:
-        - "https://github.com/canonical/mediawiki-k8s-operator/pulls"
+        - "https://github.com/canonical/mediawiki-k8s-operator/pull/396"
     visibility: internal
     highlight: false
