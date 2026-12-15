@@ -94,7 +94,7 @@
       "id": 2,
       "options": {
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
         "justifyMode": "center",
         "orientation": "auto",
         "textMode": "value",
@@ -116,9 +116,10 @@
             "uid": "${prometheusds}"
           },
           "editorMode": "code",
-          "expr": "count(min by (juju_model_uuid, juju_application, juju_unit) ({__name__=~\"up|apache_up\",container=\"shellbox\",juju_charm=\"mediawiki-k8s\",juju_model=~\"$juju_model\",juju_model_uuid=~\"$juju_model_uuid\",juju_application=~\"$juju_application\",juju_unit=~\"$juju_unit\"}) == 0) or vector(0)",
+          "expr": "sum(min by (juju_model_uuid, juju_application, juju_unit) ({__name__=~\"up|apache_up\",container=\"shellbox\",juju_charm=\"mediawiki-k8s\",juju_model=~\"$juju_model\",juju_model_uuid=~\"$juju_model_uuid\",juju_application=~\"$juju_application\",juju_unit=~\"$juju_unit\"}) == bool 0)",
           "legendFormat": "Units down",
-          "range": true,
+          "range": false,
+          "instant": true,
           "refId": "A"
         }
       ],
@@ -393,7 +394,7 @@
             "uid": "${prometheusds}"
           },
           "editorMode": "code",
-          "expr": "sum(increase(phpfpm_max_children_reached{container=\"shellbox\",juju_charm=\"mediawiki-k8s\",juju_model=~\"$juju_model\",juju_model_uuid=~\"$juju_model_uuid\",juju_application=~\"$juju_application\",juju_unit=~\"$juju_unit\"}[$__range])) or vector(0)",
+          "expr": "sum(increase(phpfpm_max_children_reached{container=\"shellbox\",juju_charm=\"mediawiki-k8s\",juju_model=~\"$juju_model\",juju_model_uuid=~\"$juju_model_uuid\",juju_application=~\"$juju_application\",juju_unit=~\"$juju_unit\"}[$__range]))",
           "legendFormat": "Pool limit hits",
           "range": false,
           "refId": "A",

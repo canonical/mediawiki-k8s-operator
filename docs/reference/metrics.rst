@@ -6,7 +6,7 @@
 Metrics
 =======
 
-The MediaWiki charm exposes workload metrics in the `OpenMetrics format <https://github.com/OpenObservability/OpenMetrics/blob/main/specification/OpenMetrics.md#data-model>`_ through the :ref:`metrics-endpoint <reference_relation_endpoints_metrics_endpoint>` relation, which is part of the |COS| observability integration. Once the charm is integrated with a metrics consumer such as `prometheus-k8s <https://charmhub.io/prometheus-k8s>`_, the metrics described below are scraped and can be queried directly or visualized through the bundled :ref:`Grafana dashboard <reference_relation_endpoints_grafana_dashboard>`.
+The MediaWiki charm exposes workload metrics in the `OpenMetrics format <https://github.com/OpenObservability/OpenMetrics/blob/main/specification/OpenMetrics.md#data-model>`_ through the :ref:`metrics-endpoint <reference_relation_endpoints_metrics_endpoint>` relation, which is part of the |COS| observability integration. Once the charm is integrated with a metrics consumer such as `prometheus-k8s <https://charmhub.io/prometheus-k8s>`_, the metrics described below are scraped and can be queried directly or visualized through the bundled :ref:`Grafana dashboards <reference_relation_endpoints_grafana_dashboard>`.
 
 .. seealso::
 

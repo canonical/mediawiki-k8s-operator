@@ -1,0 +1,23 @@
+version_schema: 2
+
+changes:
+  - title: Overhauled the primary MediaWiki Grafana dashboards
+    author: hk21702
+    type: major
+    description: >-
+      Replaced the MediaWiki Operator Overview Grafana dashboard with three
+      dedicated dashboards: MediaWiki / Overview, MediaWiki / Web and
+      MediaWiki / Application. They add panels for the MediaWiki container's
+      PHP-FPM pool, native MediaWiki metrics, the job queue, ClamAV, git-sync and
+      traces, and exclude requests to localhost, such as Pebble health checks and
+      the charm's own API calls, from request panels. Trace IDs open in an
+      in-dashboard trace view instead of Grafana Explore, so viewers who lack
+      editor permissions can still inspect traces. Links to the previous dashboard
+      no longer resolve. Health and counter panels, including those on the
+      Shellbox dashboard, show No data instead of 0 when their metrics are
+      missing.
+    urls:
+      pr:
+        - "https://github.com/canonical/mediawiki-k8s-operator/pull/389"
+    visibility: public
+    highlight: true
