@@ -7,7 +7,7 @@ description: MediaWiki OCI image for the MediaWiki charm
 base: ubuntu@26.04
 run-user: _daemon_
 license: GPL-3.0
-version: "1.0.2"
+version: "1.0.3"
 platforms:
   amd64:
 parts:
@@ -126,6 +126,9 @@ parts:
     overlay-packages:
       - php-predis
       - simplesamlphp
+      # Run the signature transform check below
+      - php-cli
+      - php-xml
     overlay-script: |
       craftctl default
       # Register php-predis with SimpleSAMLphp's autoloader.
@@ -135,6 +138,12 @@ parts:
       git -C "$CRAFT_OVERLAY" apply "$CRAFT_PART_SRC/simplesamlphp-charm-config-include.patch"
       # Backport Redis TLS and ACL authentication support from SimpleSAMLphp 2.1.
       git -C "$CRAFT_OVERLAY" apply "$CRAFT_PART_SRC/simplesamlphp-redis-tls.patch"
+      # Refuse XML signature transforms that SAML does not allow (CVE-2026-49289). SimpleSAMLphp
+      # 1.x has no release with the fix, so this is the upstream saml2 commit, backported. It
+      # does not cover SAML 1.1, whose endpoint short-url.conf refuses. When the package ships
+      # the fix and this patch stops applying, drop the patch and keep the check.
+      git -C "$CRAFT_OVERLAY" apply "$CRAFT_PART_SRC/simplesamlphp-signature-transforms.patch"
+      chroot "$CRAFT_OVERLAY" /usr/bin/php < "$CRAFT_PROJECT_DIR/tests/simplesamlphp-signature-transforms.php"
 
   apache-exporter:
     plugin: go

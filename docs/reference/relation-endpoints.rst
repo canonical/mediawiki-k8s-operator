@@ -205,6 +205,8 @@ This is accomplished using the `SimpleSAMLphp MediaWiki extension <https://www.m
 
 SimpleSAMLphp uses the required :ref:`Valkey <reference_relation_endpoints_valkey>` integration as its session store.
 
+The charm supports SAML 2.0 only. Requests to SimpleSAMLphp's SAML 1.1 assertion consumer service are refused.
+
 Example ``saml`` integrate command:
 
 .. code-block:: bash

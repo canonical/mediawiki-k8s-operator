@@ -1,0 +1,17 @@
+version_schema: 2
+
+changes:
+  - title: Patched SimpleSAMLphp in the MediaWiki rock against a denial of service
+    author: minulo
+    type: bugfix
+    description: >-
+      Patched the SimpleSAMLphp shipped in newly built MediaWiki rocks to refuse
+      XML signature transforms that SAML does not allow, fixing a denial of
+      service through the SAML endpoints (CVE-2026-49289). Requests to the SAML
+      1.1 assertion consumer service are now refused, as the charm only
+      configures SAML 2.0.
+    urls:
+      pr:
+        - "https://github.com/canonical/mediawiki-k8s-operator/pull/397"
+    visibility: public
+    highlight: true
