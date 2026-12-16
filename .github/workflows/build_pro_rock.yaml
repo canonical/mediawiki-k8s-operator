@@ -70,7 +70,7 @@ jobs:
 
       - name: Pack with esm-apps
         id: pack
-        uses: canonical/craft-actions/rockcraft/pack@5d072661cd0e3a60ad1b79d6ba93db88344e2b5b # v1
+        uses: canonical/craft-actions/rockcraft/pack@88a0380ce7249ee4d7fc8afa3008b1f7d096f369 # v1
         with:
           path: mediawiki_rock
           pro: esm-apps
