@@ -32,7 +32,7 @@ jobs:
       # Newest imagemagick fix for resolute: USN-9762-1 (2026-12-10).
       IMAGEMAGICK_MIN: "8:7.1.2.18+dfsg1-1ubuntu0.1~esm9"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Check the Pro token is set
         env:
