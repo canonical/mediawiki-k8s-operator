@@ -1,0 +1,80 @@
+Refuse XML signature transforms that SAML does not allow (CVE-2026-49289, GHSA-5cjr-mxj5-wmrx).
+
+SAML2/Utils.php: backport of simplesamlphp/saml2 commit 6695eb923da491f716009c2a26b34a463ac05c6b
+(released in 4.19.3) to the 4.6.5 that Ubuntu's simplesamlphp 1.19.7 bundles.
+
+SimpleSAML/XML/Validator.php: the same restriction for the SAML 1.1 validator, which only the
+SimpleSAMLphp 1.x series has and which the upstream fix therefore does not cover.
+
+--- a/usr/share/simplesamlphp/lib/SimpleSAML/XML/Validator.php
++++ b/usr/share/simplesamlphp/lib/SimpleSAML/XML/Validator.php
+@@ -81,6 +81,31 @@
+             throw new \Exception('Could not locate XML Signature element.');
+         }
+ 
++        // Refuse transforms that SAML does not allow before any of them is processed. This is the
++        // restriction that SAML2\Utils::validateElement() applies, for the SAML 1.1 code path.
++        $xpath = new \DOMXPath($signatureElement->ownerDocument);
++        $xpath->registerNamespace('ds', XMLSecurityDSig::XMLDSIGNS);
++        $transforms = $xpath->query(
++            './ds:SignedInfo/ds:Reference/ds:Transforms/ds:Transform',
++            $signatureElement
++        );
++        if ($transforms->length > 2) {
++            throw new \Exception('XMLSec: more than two transform-operations in ds:Reference.');
++        }
++        $allowed = [
++            XMLSecurityDSig::EXC_C14N,
++            XMLSecurityDSig::EXC_C14N_COMMENTS,
++            'http://www.w3.org/2000/09/xmldsig#enveloped-signature',
++        ];
++        foreach ($transforms as $transform) {
++            if (!in_array($transform->getAttribute('Algorithm'), $allowed, true)) {
++                throw new \Exception(
++                    'XMLSec: Signatures in SAML messages SHOULD NOT contain transforms other than the '
++                    . 'enveloped signature transform or the exclusive canonicalization transforms.'
++                );
++            }
++        }
++
+         // Canonicalize the XMLDSig SignedInfo element in the message
+         $objXMLSecDSig->canonicalizeSignedInfo();
+ 
+--- a/usr/share/simplesamlphp/vendor/simplesamlphp/saml2/src/SAML2/Utils.php
++++ b/usr/share/simplesamlphp/vendor/simplesamlphp/saml2/src/SAML2/Utils.php
+@@ -70,6 +70,35 @@
+         $signatureElement = $signatureElement[0];
+         $objXMLSecDSig->sigNode = $signatureElement;
+ 
++        /** Locate the XMLDSig Transform elements */
++        /** @var \DOMElement[] $transformElement */
++        $transformElement = self::xpQuery($signatureElement, './ds:SignedInfo/ds:Reference/ds:Transforms/ds:Transform');
++        if (count($transformElement) > 2) {
++            throw new \Exception('XMLSec: more than two transform-operations in ds:Reference.');
++        }
++
++        if (count($transformElement) > 0) {
++            /** Check the algorithms in the Transform-elements */
++            /** @var \DOMElement[] $algorithms */
++            $algorithms = self::xpQuery(
++                $signatureElement,
++                sprintf(
++                    "./ds:SignedInfo/ds:Reference/ds:Transforms/ds:Transform["
++                    . "not(@Algorithm='%s') and not(@Algorithm='%s') and not(@Algorithm='%s')]",
++                    XMLSecurityDSig::EXC_C14N,
++                    XMLSecurityDSig::EXC_C14N_COMMENTS,
++                    'http://www.w3.org/2000/09/xmldsig#enveloped-signature'
++                )
++            );
++
++            if (count($algorithms) > 0) {
++                throw new \Exception(
++                    'XMLSec: Signatures in SAML messages SHOULD NOT contain transforms other than the '
++                    . 'enveloped signature transform or the exclusive canonicalization transforms.'
++                );
++            }
++        }
++
+         /* Canonicalize the XMLDSig SignedInfo element in the message. */
+         $objXMLSecDSig->canonicalizeSignedInfo();
+ 

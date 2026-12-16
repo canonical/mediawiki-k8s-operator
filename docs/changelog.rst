@@ -12,6 +12,13 @@ The format is based on `Keep a Changelog <https://keepachangelog.com/en/1.1.0/>`
 
 Each revision is versioned by the date of the revision.
 
+2026-12-15
+----------
+
+- Patch the SimpleSAMLphp shipped in the MediaWiki rock to refuse XML signature
+  transforms that SAML does not allow, fixing a denial of service
+  (CVE-2026-49289).
+
 2026-11-25
 ----------
 
