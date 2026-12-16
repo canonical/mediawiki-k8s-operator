@@ -18,6 +18,8 @@ Each revision is versioned by the date of the revision.
 - Patch the SimpleSAMLphp shipped in the MediaWiki rock to refuse XML signature
   transforms that SAML does not allow, fixing a denial of service
   (CVE-2026-49289).
+- Refuse requests to SimpleSAMLphp's SAML 1.1 assertion consumer service. The
+  charm only configures SAML 2.0.
 
 2026-11-25
 ----------

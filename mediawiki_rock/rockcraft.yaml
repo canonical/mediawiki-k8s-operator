@@ -139,8 +139,9 @@ parts:
       # Backport Redis TLS and ACL authentication support from SimpleSAMLphp 2.1.
       git -C "$CRAFT_OVERLAY" apply "$CRAFT_PART_SRC/simplesamlphp-redis-tls.patch"
       # Refuse XML signature transforms that SAML does not allow (CVE-2026-49289). SimpleSAMLphp
-      # 1.x has no release with the fix. When the package ships it and this patch stops
-      # applying, drop the patch and keep the check.
+      # 1.x has no release with the fix, so this is the upstream saml2 commit, backported. It
+      # does not cover SAML 1.1, whose endpoint short-url.conf refuses. When the package ships
+      # the fix and this patch stops applying, drop the patch and keep the check.
       git -C "$CRAFT_OVERLAY" apply "$CRAFT_PART_SRC/simplesamlphp-signature-transforms.patch"
       chroot "$CRAFT_OVERLAY" /usr/bin/php < "$CRAFT_PROJECT_DIR/tests/simplesamlphp-signature-transforms.php"
 
