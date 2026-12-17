@@ -104,7 +104,7 @@ parts:
       PHP_VERSION=${PHP_FPM_BINARY#php-fpm}
       case "$PHP_VERSION" in
         # renovate: suite=resolute depName=php8.5-fpm
-        8.5) PHP_MIN_PACKAGE_VERSION=8.5.4-0ubuntu1.6 ;;
+        8.5) PHP_MIN_PACKAGE_VERSION=8.5.4-0ubuntu1.8 ;;
         *) echo "No minimum php${PHP_VERSION}-fpm package version defined" >&2; exit 1 ;;
       esac
       PHP_PACKAGE_VERSION=$(chroot "${CRAFT_OVERLAY}" dpkg-query -W -f='${Version}' "php${PHP_VERSION}-fpm")
