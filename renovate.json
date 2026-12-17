@@ -92,6 +92,19 @@
         "# renovate: depName=\"(?<packageName>[^\"]+)\"\\s*\\n\\s*(?<fieldName>[a-zA-Z0-9_]+)\\s*=\\s*(?<currentValue>\\d+)"
       ],
       "versioningTemplate": "semver-coerced"
+    },
+    {
+      "customType": "regex",
+      "datasourceTemplate": "deb",
+      "description": "Raise the minimum PHP package version to the latest Ubuntu security update",
+      "managerFilePatterns": [
+        "/(^|/)rockcraft.yaml$/"
+      ],
+      "matchStrings": [
+        "# renovate: suite=(?<suite>\\S+) depName=(?<depName>\\S+)\\n\\s*[0-9.]+\\) PHP_MIN_PACKAGE_VERSION=(?<currentValue>\\S+) ;;"
+      ],
+      "registryUrlTemplate": "https://archive.ubuntu.com/ubuntu?suite={{{suite}}}-security&components=main,universe&binaryArch=amd64",
+      "versioningTemplate": "deb"
     }
   ],
   "extends": [
@@ -137,6 +150,13 @@
         "minor"
       ],
       "enabled": false
+    },
+    {
+      "groupName": "ubuntu-deb",
+      "description": "Keep Ubuntu security updates out of the all-non-major group",
+      "matchDatasources": [
+        "deb"
+      ],
     },
     {
       "groupName": "charm-ci",
