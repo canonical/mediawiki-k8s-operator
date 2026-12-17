@@ -144,8 +144,8 @@ parts:
   apache-exporter:
     plugin: go
     build-snaps:
-      - go/1.25/stable
+      - go/1.26/stable
     source: https://github.com/Lusitaniae/apache_exporter.git
     source-type: git
-    source-tag: v1.1.1
+    source-tag: v1.1.2
     source-depth: 1
