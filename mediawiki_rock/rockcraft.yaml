@@ -62,7 +62,7 @@ parts:
       # Refuse to build with a PHP vulnerable to PHP2Shell (CVE-2026-109618, CVE-2026-109619) or phpAfterShell (CVE-2026-126714).
       case "$PHP_VERSION" in
         # renovate: suite=resolute depName=php8.5-fpm
-        8.5) PHP_MIN_PACKAGE_VERSION=8.5.4-0ubuntu1.8 ;;
+        8.5) PHP_MIN_PACKAGE_VERSION=8.5.4-0ubuntu1.9 ;;
         *) echo "No minimum php${PHP_VERSION}-fpm package version defined" >&2; exit 1 ;;
       esac
       PHP_PACKAGE_VERSION=$(chroot "$CRAFT_OVERLAY" dpkg-query -W -f='${Version}' "php${PHP_VERSION}-fpm")
